@@ -10,14 +10,22 @@ import { LoadingScreen } from './components/LoadingScreen';
 import { FilmScratchOverlay } from './components/FilmScratchOverlay';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { FirebaseAuthProvider } from './contexts/FirebaseAuthContext';
+import { AdminPage } from './pages/AdminPage';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
 
+type AppRoute = PageRoute | '/admin';
+
 const THEME_STORAGE_KEY = 'fr0ggyart-theme';
 
-function resolveRoute(pathname: string): PageRoute {
+function resolveRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
+  if (normalized === '/admin') {
+    return '/admin';
+  }
   if (normalized === '/fotos') {
     return '/fotos';
   }
@@ -46,13 +54,27 @@ function resolveInitialTheme(): SiteTheme {
 }
 
 export default function App() {
+  return (
+    <ErrorBoundary>
+      <FirebaseAuthProvider>
+        <AppShell />
+      </FirebaseAuthProvider>
+    </ErrorBoundary>
+  );
+}
+
+function AppShell() {
   const prefersReducedMotion = useReducedMotion();
-  const [isLoading, setIsLoading] = useState(true);
-  const [replayCount, setReplayCount] = useState(0);
-  const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
-  const [currentRoute, setCurrentRoute] = useState<PageRoute>(() =>
+  const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
     resolveRoute(window.location.pathname),
   );
+  const [isLoading, setIsLoading] = useState(
+    () => resolveRoute(window.location.pathname) !== '/admin',
+  );
+  const [replayCount, setReplayCount] = useState(0);
+  const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
+
+  const isAdminRoute = currentRoute === '/admin';
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -73,7 +95,7 @@ export default function App() {
   }, []);
 
   const handleNavigate = useCallback(
-    (route: PageRoute) => {
+    (route: AppRoute) => {
       if (route === currentRoute) return;
       window.history.pushState(null, '', route);
       setCurrentRoute(route);
@@ -181,14 +203,22 @@ export default function App() {
         <CornerRegistrationMark className="top-5 left-5 sm:top-6 sm:left-6" />
         <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
 
-        <header className="relative z-10 w-full max-w-[900px]">
-          <SiteNav
-            currentRoute={currentRoute}
-            onNavigate={handleNavigate}
-          />
-        </header>
+        {!isAdminRoute && (
+          <header className="relative z-10 w-full max-w-[900px]">
+            <SiteNav
+              currentRoute={currentRoute}
+              onNavigate={handleNavigate}
+            />
+          </header>
+        )}
 
-        <main className="relative z-10 flex w-full max-w-[900px] flex-1 items-center justify-center pt-3 sm:pt-4">
+        <main
+          className={`relative z-10 flex w-full flex-1 justify-center ${
+            isAdminRoute
+              ? 'max-w-[1040px] items-start pt-4 sm:pt-6'
+              : 'max-w-[900px] items-center pt-3 sm:pt-4'
+          }`}
+        >
           <AnimatePresence mode="wait">
             <motion.div
               key={currentRoute}
@@ -202,7 +232,9 @@ export default function App() {
               transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
               className="w-full"
             >
-              {currentRoute === '/recomendacoes' ? (
+              {currentRoute === '/admin' ? (
+                <AdminPage onBackToSite={() => handleNavigate('/')} />
+              ) : currentRoute === '/recomendacoes' ? (
                 <RecomendacoesPage />
               ) : currentRoute === '/fotos' ? (
                 <FotosPage />
@@ -215,7 +247,7 @@ export default function App() {
       </div>
 
       {/* Controle discreto desenhado à mão para rever a tela de carregamento */}
-      {!isLoading && (
+      {!isLoading && !isAdminRoute && (
         <button
           type="button"
           onClick={handleReplayLoading}

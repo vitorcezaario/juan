@@ -1,0 +1,313 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped site owner (zero DB reads - safe inside allow list)
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'kikocezario@gmail.com';
+    }
+
+    // Full admin check for single-document reads and all writes
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isValidVariant(val) {
+      return val is string && val.size() == 1 && val in ['a', 'b', 'c', 'd'];
+    }
+
+    function isValidImageUrl(val) {
+      return val is string && val.size() >= 1 && val.size() <= 2048 && val.matches('^(https://|/).+');
+    }
+
+    function isValidOptionalHttpsUrl(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is string &&
+        data[field].size() <= maxLen &&
+        data[field].matches('^(|https://.+)$')
+      );
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidDimension(val) {
+      return val is int && val >= 1 && val <= 20000;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidArtwork(data) {
+      return data.keys().hasAll([
+        'alt', 'imageUrl', 'width', 'height', 'variant',
+        'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'title', 'alt', 'imageUrl', 'storagePath', 'width', 'height',
+        'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidOptionalString(data, 'title', 120) &&
+      data.alt is string && data.alt.size() >= 1 && data.alt.size() <= 200 &&
+      isValidImageUrl(data.imageUrl) &&
+      isValidOptionalString(data, 'storagePath', 300) &&
+      isValidDimension(data.width) &&
+      isValidDimension(data.height) &&
+      isValidVariant(data.variant) &&
+      data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000000 &&
+      data.published is bool &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPhoto(data) {
+      return data.keys().hasAll([
+        'alt', 'imageUrl', 'width', 'height', 'variant',
+        'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'caption', 'location', 'date', 'alt', 'imageUrl', 'storagePath',
+        'width', 'height', 'variant', 'sortOrder', 'published', 'ownerId',
+        'createdAt', 'updatedAt'
+      ]) &&
+      isValidOptionalString(data, 'caption', 160) &&
+      isValidOptionalString(data, 'location', 100) &&
+      isValidOptionalString(data, 'date', 40) &&
+      data.alt is string && data.alt.size() >= 1 && data.alt.size() <= 200 &&
+      isValidImageUrl(data.imageUrl) &&
+      isValidOptionalString(data, 'storagePath', 300) &&
+      isValidDimension(data.width) &&
+      isValidDimension(data.height) &&
+      isValidVariant(data.variant) &&
+      data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000000 &&
+      data.published is bool &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidRecommendation(data) {
+      return data.keys().hasAll([
+        'album', 'artist', 'coverUrl', 'rating', 'width', 'height',
+        'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'album', 'artist', 'year', 'coverUrl', 'storagePath', 'rating',
+        'note', 'listenUrl', 'width', 'height', 'variant', 'sortOrder',
+        'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.album is string && data.album.size() >= 1 && data.album.size() <= 140 &&
+      data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120 &&
+      isValidOptionalString(data, 'year', 10) &&
+      isValidImageUrl(data.coverUrl) &&
+      isValidOptionalString(data, 'storagePath', 300) &&
+      data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+      isValidOptionalString(data, 'note', 800) &&
+      isValidOptionalHttpsUrl(data, 'listenUrl', 1024) &&
+      isValidDimension(data.width) &&
+      isValidDimension(data.height) &&
+      isValidVariant(data.variant) &&
+      data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000000 &&
+      data.published is bool &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+      isValidId(data.uid) &&
+      data.uid == userId &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
+      isValidOptionalString(data, 'displayName', 100) &&
+      data.role is string && data.role.size() <= 16 && data.role in ['viewer', 'admin'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection: /artworks/{artworkId}
+    // =========================================================================
+    match /artworks/{artworkId} {
+      allow get: if isValidId(artworkId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(artworkId) &&
+        isValidArtwork(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(artworkId) &&
+        isValidArtwork(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit artwork metadata or image
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'alt', 'imageUrl', 'storagePath', 'width', 'height',
+            'variant', 'sortOrder', 'published', 'updatedAt'
+          ])) ||
+          // Action: Reorder or toggle publish state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'published', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isVerified() && isValidId(artworkId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /photos/{photoId}
+    // =========================================================================
+    match /photos/{photoId} {
+      allow get: if isValidId(photoId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(photoId) &&
+        isValidPhoto(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(photoId) &&
+        isValidPhoto(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit photo details or image
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'caption', 'location', 'date', 'alt', 'imageUrl', 'storagePath',
+            'width', 'height', 'variant', 'sortOrder', 'published', 'updatedAt'
+          ])) ||
+          // Action: Reorder or toggle publish state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'published', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isVerified() && isValidId(photoId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /recommendations/{recommendationId}
+    // =========================================================================
+    match /recommendations/{recommendationId} {
+      allow get: if isValidId(recommendationId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(recommendationId) &&
+        isValidRecommendation(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(recommendationId) &&
+        isValidRecommendation(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Edit LP details or cover
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'album', 'artist', 'year', 'coverUrl', 'storagePath', 'rating',
+            'note', 'listenUrl', 'width', 'height', 'variant', 'sortOrder',
+            'published', 'updatedAt'
+          ])) ||
+          // Action: Reorder or toggle publish state
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'sortOrder', 'published', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isVerified() && isValidId(recommendationId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /users/{userId} (PII Strictly Isolated)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role == 'viewer') ||
+          (isOwner(userId) && isBootstrappedAdmin() && incoming().role == 'admin') ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action: Self display name refresh without touching role/email
+          (isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+          // Action: Admin updates profile or role
+          (isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt']))
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isAdmin();
+    }
+  }
+}

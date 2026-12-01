@@ -1,0 +1,336 @@
+{
+  "entities": {
+    "Artwork": {
+      "title": "Artwork",
+      "description": "Obra de arte publicada no mural principal (/artes) do portfólio fr0ggyArt.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Título opcional da arte."
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Descrição acessível da obra."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^(https://|/).+",
+          "description": "URL HTTPS da imagem original no Firebase Storage ou caminho relativo permitido."
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Caminho do arquivo no Firebase Storage para remoção limpa ao excluir."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Largura intrínseca em pixels para evitar layout shift."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Altura intrínseca em pixels para evitar layout shift."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["a", "b", "c", "d"],
+          "description": "Variante da moldura desenhada à mão."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Ordem de exibição no mural."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Define se a obra está visível publicamente."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador que publicou a obra."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp da última atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "alt",
+        "imageUrl",
+        "width",
+        "height",
+        "variant",
+        "sortOrder",
+        "published",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Photo": {
+      "title": "Photo",
+      "description": "Fotografia exibida na galeria analógica (/fotos).",
+      "type": "object",
+      "properties": {
+        "caption": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Legenda curta opcional da foto."
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Local opcional da fotografia."
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Data ou ano opcional da fotografia."
+        },
+        "alt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Descrição acessível da foto."
+        },
+        "imageUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^(https://|/).+",
+          "description": "URL HTTPS da foto original no Firebase Storage ou caminho relativo permitido."
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Caminho do arquivo no Firebase Storage."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Largura intrínseca em pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Altura intrínseca em pixels."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["a", "b", "c", "d"],
+          "description": "Variante da moldura desenhada à mão."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Ordem de exibição na folha de contato."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Define se a foto está visível publicamente."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador que publicou a foto."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "alt",
+        "imageUrl",
+        "width",
+        "height",
+        "variant",
+        "sortOrder",
+        "published",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Recommendation": {
+      "title": "Recommendation",
+      "description": "Disco de vinil / álbum recomendado na aba /recomendacoes.",
+      "type": "object",
+      "properties": {
+        "album": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140,
+          "description": "Nome do álbum."
+        },
+        "artist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nome do artista ou banda."
+        },
+        "year": {
+          "type": "string",
+          "maxLength": 10,
+          "description": "Ano de lançamento opcional."
+        },
+        "coverUrl": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^(https://|/).+",
+          "description": "URL HTTPS da capa do álbum."
+        },
+        "storagePath": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Caminho do arquivo de capa no Firebase Storage."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Nota de 1 a 5 estrelas."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 800,
+          "description": "Comentário editorial opcional sobre o disco."
+        },
+        "listenUrl": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(|https://.+)$",
+          "description": "Link HTTPS opcional para ouvir o álbum."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Largura intrínseca da capa em pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Altura intrínseca da capa em pixels."
+        },
+        "variant": {
+          "type": "string",
+          "enum": ["a", "b", "c", "d"],
+          "description": "Variante da moldura desenhada à mão."
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Ordem de exibição no mural de LPs."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Define se o disco está visível publicamente."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador que publicou a recomendação."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação gerado pelo servidor."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização gerado pelo servidor."
+        }
+      },
+      "required": [
+        "album",
+        "artist",
+        "coverUrl",
+        "rating",
+        "width",
+        "height",
+        "variant",
+        "sortOrder",
+        "published",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado com PII isolado para controle de acesso administrativo.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do usuário autenticado."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 254,
+          "description": "E-mail do usuário (PII restrito ao dono e admin)."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Nome de exibição."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["viewer", "admin"],
+          "description": "Papel de acesso do usuário."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização."
+        }
+      },
+      "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/artworks/{artworkId}": {
+      "schema": { "$ref": "#/entities/Artwork" },
+      "description": "Coleção principal de artes exibidas no mural (/artes). Leitura pública apenas quando published == true; escrita restrita ao admin."
+    },
+    "/photos/{photoId}": {
+      "schema": { "$ref": "#/entities/Photo" },
+      "description": "Coleção de fotografias exibidas na galeria (/fotos). Leitura pública apenas quando published == true; escrita restrita ao admin."
+    },
+    "/recommendations/{recommendationId}": {
+      "schema": { "$ref": "#/entities/Recommendation" },
+      "description": "Coleção de recomendações de LPs exibidas em /recomendacoes. Leitura pública apenas quando published == true; escrita restrita ao admin."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfis privados de usuários e controle de papel admin. PII estritamente isolado ao próprio usuário ou admin."
+    }
+  }
+}

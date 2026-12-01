@@ -4,6 +4,8 @@ import { useArtworkManifestEntry } from '../lib/artworkManifest';
 interface GalleryArtworkImageProps {
   src: string;
   alt: string;
+  width?: number;
+  height?: number;
   className?: string;
   pictureClassName?: string;
   priority?: boolean;
@@ -13,12 +15,14 @@ interface GalleryArtworkImageProps {
 /**
  * Renderizador performático sem perda de qualidade para artes originais da galeria:
  * - Entrega variante WebP matematicamente lossless via <picture> quando gerada no build
- * - Injeta width/height intrínsecos do manifesto para evitar layout shift (CLS = 0)
+ * - Injeta width/height intrínsecos (do Firestore ou manifesto) para evitar layout shift (CLS = 0)
  * - Decodificação assíncrona com transição suave e exibição imediata se já estiver em cache
  */
 export function GalleryArtworkImage({
   src,
   alt,
+  width,
+  height,
   className = '',
   pictureClassName = 'flex h-full w-full items-center justify-center',
   priority = false,
@@ -29,6 +33,8 @@ export function GalleryArtworkImage({
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
 
   const isLoaded = loadedSrc === src;
+  const resolvedWidth = width ?? entry?.width;
+  const resolvedHeight = height ?? entry?.height;
 
   useEffect(() => {
     const img = imgRef.current;
@@ -46,8 +52,8 @@ export function GalleryArtworkImage({
         ref={imgRef}
         src={src}
         alt={alt}
-        width={entry?.width}
-        height={entry?.height}
+        width={resolvedWidth}
+        height={resolvedHeight}
         sizes={sizes}
         loading={priority ? 'eager' : 'lazy'}
         decoding="async"

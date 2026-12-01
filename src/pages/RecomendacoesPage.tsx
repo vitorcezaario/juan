@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   SketchArrow,
@@ -11,21 +11,27 @@ import { LastFmNowPlaying } from '../components/LastFmNowPlaying';
 import { DrawnVinylDisc } from '../components/DrawnVinylDisc';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
+import {
+  subscribePublishedRecommendations,
+  type RecommendationRecord,
+} from '../lib/portfolioData';
 
 export interface VinylSlot {
   id: string;
   variant: SketchVariant;
   coverSrc?: string;
+  width?: number;
+  height?: number;
   artist?: string;
   album?: string;
   year?: string;
   note?: string;
-  tracks?: string[];
+  listenUrl?: string;
   rating?: number;
 }
 
-// Espaços vazios de LPs prontos para receber capas e informações dos artistas
-const LP_SLOTS: VinylSlot[] = [
+// Estrutura limpa exibida enquanto nenhum disco foi publicado no banco de dados
+const EMPTY_LP_SLOTS: VinylSlot[] = [
   { id: 'lp-1', variant: 'a' },
   { id: 'lp-2', variant: 'b' },
   { id: 'lp-3', variant: 'c' },
@@ -34,15 +40,53 @@ const LP_SLOTS: VinylSlot[] = [
 
 export function RecomendacoesPage() {
   const prefersReducedMotion = useReducedMotion();
+  const [recommendations, setRecommendations] = useState<
+    RecommendationRecord[]
+  >([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [selectedLp, setSelectedLp] = useState<VinylSlot | null>(null);
   const touchStartXRef = useRef<number | null>(null);
 
-  const total = LP_SLOTS.length;
-  const activeLp = LP_SLOTS[currentIndex];
-  const prevLp = LP_SLOTS[(currentIndex - 1 + total) % total];
-  const nextLp = LP_SLOTS[(currentIndex + 1) % total];
+  useEffect(() => {
+    return subscribePublishedRecommendations(
+      (items) => {
+        setRecommendations(items);
+      },
+      () => {
+        // Mantém estrutura limpa caso o banco esteja indisponível
+      },
+    );
+  }, []);
+
+  const slots = useMemo<VinylSlot[]>(() => {
+    if (recommendations.length === 0) return EMPTY_LP_SLOTS;
+    return recommendations.map((rec) => ({
+      id: rec.id,
+      variant: rec.variant,
+      coverSrc: rec.coverUrl,
+      width: rec.width,
+      height: rec.height,
+      artist: rec.artist,
+      album: rec.album,
+      year: rec.year,
+      note: rec.note,
+      listenUrl: rec.listenUrl,
+      rating: rec.rating,
+    }));
+  }, [recommendations]);
+
+  const total = slots.length;
+  const safeIndex = total > 0 ? currentIndex % total : 0;
+  const activeLp = slots[safeIndex];
+  const prevLp = slots[(safeIndex - 1 + total) % total];
+  const nextLp = slots[(safeIndex + 1) % total];
+
+  useEffect(() => {
+    if (currentIndex >= total) {
+      setCurrentIndex(0);
+    }
+  }, [currentIndex, total]);
 
   // Pré-carrega e pré-decodifica as capas adjacentes para navegação fluida
   usePreloadGalleryImages([prevLp?.coverSrc, nextLp?.coverSrc]);
@@ -59,11 +103,11 @@ export function RecomendacoesPage() {
 
   const goTo = useCallback(
     (index: number) => {
-      if (index === currentIndex) return;
-      setDirection(index > currentIndex ? 1 : -1);
+      if (index === safeIndex) return;
+      setDirection(index > safeIndex ? 1 : -1);
       setCurrentIndex(index);
     },
-    [currentIndex],
+    [safeIndex],
   );
 
   useEffect(() => {
@@ -178,7 +222,9 @@ export function RecomendacoesPage() {
                   {activeLp.coverSrc ? (
                     <GalleryArtworkImage
                       src={activeLp.coverSrc}
-                      alt={activeLp.album ?? `Capa do disco ${currentIndex + 1}`}
+                      alt={activeLp.album ?? `Capa do disco ${safeIndex + 1}`}
+                      width={activeLp.width}
+                      height={activeLp.height}
                       priority
                       sizes="(max-width: 640px) 310px, 350px"
                       className="h-full w-full object-cover"
@@ -256,8 +302,8 @@ export function RecomendacoesPage() {
           aria-label="Selecionar disco"
           className="flex items-center gap-2.5"
         >
-          {LP_SLOTS.map((slot, index) => {
-            const isActive = index === currentIndex;
+          {slots.map((slot, index) => {
+            const isActive = index === safeIndex;
             return (
               <button
                 key={slot.id}
@@ -376,6 +422,8 @@ export function RecomendacoesPage() {
                           <GalleryArtworkImage
                             src={selectedLp.coverSrc}
                             alt={selectedLp.album ?? 'Capa do disco'}
+                            width={selectedLp.width}
+                            height={selectedLp.height}
                             priority
                             sizes="230px"
                             className="h-full w-full object-cover"
@@ -391,7 +439,7 @@ export function RecomendacoesPage() {
                   <div className="flex flex-col gap-5 sm:pl-4">
                     <div className="flex flex-col gap-2.5">
                       {selectedLp.album ? (
-                        <h2 className="text-2xl text-[var(--page-ink)]">
+                        <h2 className="font-sketch text-2xl text-[var(--page-ink)]">
                           {selectedLp.album}
                         </h2>
                       ) : (
@@ -403,6 +451,7 @@ export function RecomendacoesPage() {
                       {selectedLp.artist ? (
                         <p className="text-base text-[var(--page-ink-soft)]">
                           {selectedLp.artist}
+                          {selectedLp.year ? ` · ${selectedLp.year}` : ''}
                         </p>
                       ) : (
                         <div className="w-1/2">
@@ -411,7 +460,7 @@ export function RecomendacoesPage() {
                       )}
                     </div>
 
-                    <SketchStars count={5} />
+                    <SketchStars count={5} filled={selectedLp.rating ?? 0} />
 
                     <SketchDivider orientation="horizontal" variant="c" dashed />
 
@@ -432,13 +481,34 @@ export function RecomendacoesPage() {
                     )}
 
                     <div className="pt-2">
-                      <SketchBox
-                        variant="d"
-                        crosshatchShadow
-                        label="Espaço reservado para link da música"
-                        className="h-11 w-40"
-                        contentClassName="p-2"
-                      />
+                      {selectedLp.listenUrl ? (
+                        <a
+                          href={selectedLp.listenUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
+                        >
+                          <SketchBox
+                            variant="d"
+                            crosshatchShadow
+                            bleedHover
+                            className="h-11 w-44"
+                            contentClassName="flex items-center justify-center px-4 py-2"
+                          >
+                            <span className="font-sketch text-base text-[var(--page-ink)]">
+                              ouvir disco
+                            </span>
+                          </SketchBox>
+                        </a>
+                      ) : (
+                        <SketchBox
+                          variant="d"
+                          crosshatchShadow
+                          label="Espaço reservado para link da música"
+                          className="h-11 w-40"
+                          contentClassName="p-2"
+                        />
+                      )}
                     </div>
                   </div>
                 </div>
@@ -451,26 +521,41 @@ export function RecomendacoesPage() {
   );
 }
 
-function SketchStars({ count = 5 }: { count?: number }) {
+function SketchStars({
+  count = 5,
+  filled = 0,
+}: {
+  count?: number;
+  filled?: number;
+}) {
   return (
-    <div aria-hidden="true" className="flex items-center gap-1.5">
-      {Array.from({ length: count }).map((_, index) => (
-        <svg
-          key={index}
-          viewBox="0 0 20 20"
-          className="h-4.5 w-4.5 overflow-visible"
-          fill="none"
-        >
-          <path
-            d="M 10.1 2.2 L 12.2 7.2 L 17.6 7.7 L 13.4 11.2 L 14.7 16.5 L 10 13.6 L 5.3 16.4 L 6.6 11.1 L 2.5 7.5 L 7.8 7.1 Z"
-            stroke="var(--page-ink)"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            opacity="0.65"
-          />
-        </svg>
-      ))}
+    <div
+      aria-label={filled > 0 ? `Nota ${filled} de ${count}` : undefined}
+      aria-hidden={filled === 0 ? true : undefined}
+      className="flex items-center gap-1.5"
+    >
+      {Array.from({ length: count }).map((_, index) => {
+        const isFilled = index < filled;
+        return (
+          <svg
+            key={index}
+            viewBox="0 0 20 20"
+            className="h-4.5 w-4.5 overflow-visible"
+            fill="none"
+          >
+            <path
+              d="M 10.1 2.2 L 12.2 7.2 L 17.6 7.7 L 13.4 11.2 L 14.7 16.5 L 10 13.6 L 5.3 16.4 L 6.6 11.1 L 2.5 7.5 L 7.8 7.1 Z"
+              fill={isFilled ? 'var(--page-accent)' : 'none'}
+              fillOpacity={isFilled ? '0.8' : '0'}
+              stroke="var(--page-ink)"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              opacity={isFilled ? '1' : '0.65'}
+            />
+          </svg>
+        );
+      })}
     </div>
   );
 }
