@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { isMediaUrl, resolveMediaUrl } from './mediaStore';
 
 export interface ArtworkManifestEntry {
   width: number;
@@ -65,7 +66,7 @@ export function useArtworkManifestEntry(
   );
 
   useEffect(() => {
-    if (!src || manifestCache) return;
+    if (!src || isMediaUrl(src) || manifestCache) return;
     let active = true;
     void loadArtworkManifest().then((loaded) => {
       if (active) setManifest(loaded);
@@ -75,7 +76,7 @@ export function useArtworkManifestEntry(
     };
   }, [src]);
 
-  if (!src) return undefined;
+  if (!src || isMediaUrl(src)) return undefined;
   return (manifest ?? manifestCache)?.[src];
 }
 
@@ -96,7 +97,7 @@ function preloadSingleImage(url: string) {
 
 /**
  * Pré-carrega e pré-decodifica silenciosamente as imagens vizinhas da galeria
- * durante tempo ocioso do navegador, escolhendo a variante WebP lossless quando disponível.
+ * durante tempo ocioso do navegador, escolhendo WebP lossless ou resolvendo media:// no Firestore.
  */
 export function usePreloadGalleryImages(sources: Array<string | undefined>) {
   const key = sources.filter(Boolean).join('|');
@@ -113,6 +114,14 @@ export function usePreloadGalleryImages(sources: Array<string | undefined>) {
       const useWebp = detectWebpSupport();
 
       for (const src of validSources) {
+        if (cancelled) return;
+        if (isMediaUrl(src)) {
+          const resolved = await resolveMediaUrl(src);
+          if (!cancelled && resolved) {
+            preloadSingleImage(resolved);
+          }
+          continue;
+        }
         const entry = manifest[src];
         const optimalSrc = useWebp && entry?.webp ? entry.webp : src;
         preloadSingleImage(optimalSrc);

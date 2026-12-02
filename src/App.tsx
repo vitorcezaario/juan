@@ -130,7 +130,7 @@ function AppShell() {
       {/* Menu discreto no canto superior direito para escolher a cor/tinta do site */}
       {!isLoading && <ThemeMenu theme={theme} onChange={setTheme} />}
 
-      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-5 pt-4 pb-6 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
+      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-5 pt-4 pb-16 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
         {/* Borda expressionista de folha de animação/caderno contida dentro da aba */}
         <svg
           aria-hidden="true"
@@ -215,8 +215,12 @@ function AppShell() {
         <main
           className={`relative z-10 flex w-full flex-1 justify-center ${
             isAdminRoute
-              ? 'max-w-[1040px] items-start pt-4 sm:pt-6'
-              : 'max-w-[900px] items-center pt-3 sm:pt-4'
+              ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
+              : currentRoute === '/fotos'
+                ? 'max-w-[1040px] items-center pt-3 sm:pt-5'
+                : currentRoute === '/recomendacoes'
+                  ? 'max-w-[1000px] items-center pt-3 sm:pt-4'
+                  : 'max-w-[900px] items-center pt-3 sm:pt-4'
           }`}
         >
           <AnimatePresence mode="wait">
@@ -233,13 +237,16 @@ function AppShell() {
               className="w-full"
             >
               {currentRoute === '/admin' ? (
-                <AdminPage onBackToSite={() => handleNavigate('/')} />
+                <AdminPage
+                  onBackToSite={() => handleNavigate('/')}
+                  onNavigate={(route) => handleNavigate(route)}
+                />
               ) : currentRoute === '/recomendacoes' ? (
                 <RecomendacoesPage />
               ) : currentRoute === '/fotos' ? (
                 <FotosPage />
               ) : (
-                <ArtesPage />
+                <ArtesPage onOpenAdmin={() => handleNavigate('/admin')} />
               )}
             </motion.div>
           </AnimatePresence>

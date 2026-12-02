@@ -1,25 +1,26 @@
-# Security Specification — `fr0ggyArt` Firestore Rules
+# Security Specification — fr0ggyArt
 
 ## 1. Data Invariants
+1. **Default Deny**: Any path not explicitly matched under `/artworks`, `/photos`, `/recommendations`, `/media`, or `/users` is denied for all reads and writes.
+2. **Public vs Admin Read Isolation**:
+   - `/artworks`, `/photos`, `/recommendations`: public `get` and `list` only when `resource.data.published == true`; bootstrapped admin (`email_verified == true`) can list drafts, and full `isAdmin()` can read drafts via `get`.
+   - `/media`: public `get` only when `published == true` with valid ID; `list` strictly restricted to bootstrapped admin.
+   - `/users/{userId}`: PII (`email`, `displayName`) readable only by `isOwner(userId)` or `isAdmin()`; `list` strictly restricted to bootstrapped admin.
+3. **Admin-Only Content Mutations**: Creating, updating, or deleting `/artworks`, `/photos`, `/recommendations`, or `/media` requires `email_verified == true` and `isAdmin()`.
+4. **Immutable Ownership & Timestamps**: `ownerId` and `createdAt` cannot be altered on update; `createdAt` and `updatedAt` must strictly equal `request.time` on create, and `updatedAt == request.time` on update.
+5. **Bounded Arrays & Schema Sync**: In `/recommendations`, `bandLinks` (max 8), `bandPhotos` (max 20, unified for band photos and show posters), and `discography` (max 16) enforce size caps and element shape checks.
+6. **No Shadow Fields / Value Poisoning**: Every create enforces `hasAll` + `hasOnly`; every update starts with `isValid[Entity](incoming())` and uses action-based `affectedKeys().hasOnly(...)`.
 
-1. **Default Deny**: Any unmatched collection or document is denied for both read and write.
-2. **Public vs. Draft Isolation**: Unauthenticated and non-admin visitors may ONLY `get` or `list` documents in `artworks`, `photos`, and `recommendations` where `resource.data.published == true`. Unpublished drafts are visible exclusively to the verified admin.
-3. **Single-Owner Admin Write Boundary**: Only a verified Google admin (`request.auth.token.email == 'kikocezario@gmail.com' && request.auth.token.email_verified == true`, or an explicit `users/{uid}` admin document with `email_verified == true`) may `create`, `update`, or `delete` documents in `artworks`, `photos`, and `recommendations`.
-4. **PII Isolation (`users`)**: User profiles containing `email` are never readable or listable by non-owner/non-admin callers. Non-admin users cannot self-assign `role: "admin"` on create or escalate `role` on update.
-5. **Identity & Temporal Integrity**: Every created document must bind `ownerId == request.auth.uid` (or `uid == userId`), `createdAt == request.time`, and `updatedAt == request.time`. On update, `ownerId` and `createdAt` are immutable, and `updatedAt == request.time`.
-6. **Strict Schema & Bounds**: Every string enforces `.size()` limits, URLs enforce `^(https://|/).+` (no `javascript:` or `data:` injection), document IDs match `^[a-zA-Z0-9_\-]+$` (max 128 chars), and unknown shadow fields are rejected via `hasAll` + `hasOnly` on create and `affectedKeys().hasOnly(...)` on update.
-
-## 2. The "Dirty Dozen" Attack Payloads (All Must Return `PERMISSION_DENIED`)
-
-1. **Unauthenticated Artwork Create**: Anonymous caller tries `create` on `/artworks/art1` with valid Artwork fields.
-2. **Non-Admin Authenticated Photo Create**: Signed-in non-admin user (`visitor@example.com`) tries `create` on `/photos/photo1`.
-3. **Email Spoofing Attack (Unverified Admin Email)**: Caller with `email: 'kikocezario@gmail.com'` and `email_verified: false` tries `create` on `/artworks/spoof1`.
-4. **Shadow Field Injection on Create**: Admin creates `/artworks/shadow1` with an extra undeclared field `isFeaturedSuperAdmin: true`.
-5. **Shadow Update / Immutable Field Tampering**: Admin updates `/artworks/art1` trying to alter `createdAt` or `ownerId`.
-6. **Value Poisoning on Update**: Admin updates whitelisted `title` with a 500-character string (exceeds `maxLength: 120`) or a boolean value.
-7. **XSS URL Injection**: Admin creates `/photos/xss1` with `imageUrl: "javascript:alert(1)"` or `data:text/html,...`.
-8. **ID Poisoning**: Admin creates `/artworks/../../../etc/passwd` or a 200-character document ID.
-9. **Client Timestamp Forgery**: Admin creates `/recommendations/rec1` with a client-forged `createdAt` instead of `request.time`.
-10. **Unpublished Draft Scraping (Query Trust Test)**: Anonymous visitor queries `list` on `/artworks` without `where('published', '==', true)` (trying to read draft documents where `published == false`).
-11. **PII Blanket Read**: Signed-in user `uid-A` tries `get` on `/users/uid-B` or `list` on `/users`.
-12. **Privilege Escalation**: Signed-in non-admin user tries to create `/users/{uid}` with `role: "admin"` or update their own `role` from `"viewer"` to `"admin"`.
+## 2. Dirty Dozen Payloads (Must Return PERMISSION_DENIED)
+1. Unauthenticated create on `/recommendations/lp_evil`
+2. Unverified admin email (`email_verified: false`) writing to `/artworks/art_1`
+3. Shadow field injection (`{ ..., isVerified: true }`) on `/recommendations/lp_1`
+4. Oversized `bandPhotos` array (> 20 items) on `/recommendations/lp_1`
+5. Invalid protocol URL (`javascript:alert(1)`) in `spotifyUrl`, `bandLinks`, or `discography`
+6. Forged `ownerId` not equal to `request.auth.uid` on create
+7. Mutating immutable `createdAt` or `ownerId` on update
+8. Client-spoofed `updatedAt` timestamp != `request.time`
+9. Oversized document ID (> 128 chars or invalid chars) on `/recommendations/{id}`
+10. Non-owner reading another user's `/users/{otherUid}` document
+11. User self-escalating `role: "admin"` on `/users/{uid}`
+12. Accessing removed collections `/venues/{id}` or `/shows/{id}` (caught by global default deny)

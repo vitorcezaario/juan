@@ -10,10 +10,10 @@ import {
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
   Eye,
   EyeOff,
-  Link2,
   LogOut,
   Pencil,
   Star,
@@ -21,8 +21,9 @@ import {
   Upload,
 } from 'lucide-react';
 import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
-import { FIREBASE_STORAGE_CONSOLE_URL } from '../lib/firebase';
+import { useResolvedMediaUrl } from '../lib/mediaStore';
 import {
+  collectRecommendationStoragePaths,
   createArtwork,
   createPhoto,
   createRecommendation,
@@ -30,44 +31,108 @@ import {
   deletePhoto,
   deleteRecommendation,
   extractImageDimensionsFromFile,
-  extractImageDimensionsFromUrl,
   FIELD_LIMITS,
   subscribeAllCollectionAdmin,
   swapItemsOrder,
+  syncRecommendationBandPhotos,
+  syncRecommendationDiscography,
   togglePublished,
   updateArtwork,
   updatePhoto,
   updateRecommendation,
-  uploadOriginalImageToStorage,
+  uploadPortfolioImage,
   validateImageFile,
-  validateImageUrl,
-  validateOptionalListenUrl,
+  validateOptionalHttpsUrl,
   type ArtworkRecord,
+  type DiscographyItem,
+  type ExternalLinkItem,
+  type MediaPhotoItem,
   type PhotoRecord,
   type PortfolioCollectionName,
   type RecommendationRecord,
 } from '../lib/portfolioData';
+import type { PageRoute } from '../components/SiteNav';
 import {
   SketchBox,
   SketchDivider,
   type SketchVariant,
 } from '../components/SketchPrimitives';
+import {
+  DiscographyEditor,
+  LinksListEditor,
+  MediaPhotosEditor,
+} from '../components/AdminMusicEditors';
+import { ListeningSettingsPanel } from '../components/ListeningSettingsPanel';
 
 interface AdminPageProps {
   onBackToSite: () => void;
+  onNavigate?: (route: PageRoute) => void;
 }
 
-type UploadSourceMode = 'file' | 'url';
+type AdminRecord = ArtworkRecord | PhotoRecord | RecommendationRecord;
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
 
-const SECTION_TABS: { id: PortfolioCollectionName; label: string }[] = [
-  { id: 'artworks', label: 'artes' },
-  { id: 'photos', label: 'fotos' },
-  { id: 'recommendations', label: 'recomendações' },
+const SECTION_TABS: {
+  id: PortfolioCollectionName;
+  label: string;
+  route: PageRoute;
+  viewLabel: string;
+  newTitle: string;
+}[] = [
+  {
+    id: 'artworks',
+    label: 'artes',
+    route: '/',
+    viewLabel: 'Ver no mural',
+    newTitle: 'nova arte',
+  },
+  {
+    id: 'photos',
+    label: 'fotos',
+    route: '/fotos',
+    viewLabel: 'Ver nas fotos',
+    newTitle: 'nova foto',
+  },
+  {
+    id: 'recommendations',
+    label: 'recomendações',
+    route: '/recomendacoes',
+    viewLabel: 'Ver recomendações',
+    newTitle: 'nova banda / disco',
+  },
 ];
 
-export function AdminPage({ onBackToSite }: AdminPageProps) {
+function ResolvedAdminImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string;
+  alt: string;
+  className: string;
+}) {
+  const { resolvedUrl } = useResolvedMediaUrl(src);
+  if (!resolvedUrl) {
+    return (
+      <div
+        aria-hidden="true"
+        className="h-full w-full animate-pulse bg-[var(--page-surface-inner)]/70"
+      />
+    );
+  }
+  return (
+    <img
+      src={resolvedUrl}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      decoding="async"
+      className={className}
+    />
+  );
+}
+
+export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const {
     user,
     authReady,
@@ -90,7 +155,9 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
   // Estado do formulário unificado
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingStoragePath, setEditingStoragePath] = useState<string>('');
-  const [sourceMode, setSourceMode] = useState<UploadSourceMode>('file');
+  const [editingPrevStoragePaths, setEditingPrevStoragePaths] = useState<
+    string[]
+  >([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [filePreviewUrl, setFilePreviewUrl] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState('');
@@ -100,25 +167,41 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
   }>({ width: 1200, height: 1200 });
   const [isDragging, setIsDragging] = useState(false);
 
-  // Campos compartilhados / específicos por seção
+  // Campos de Artes e Fotos
   const [title, setTitle] = useState('');
   const [alt, setAlt] = useState('');
   const [caption, setCaption] = useState('');
   const [location, setLocation] = useState('');
   const [date, setDate] = useState('');
+
+  // Campos de Bandas / Recomendações
   const [album, setAlbum] = useState('');
   const [artist, setArtist] = useState('');
   const [year, setYear] = useState('');
+  const [city, setCity] = useState('');
+  const [members, setMembers] = useState('');
   const [rating, setRating] = useState(5);
   const [note, setNote] = useState('');
   const [listenUrl, setListenUrl] = useState('');
+  const [spotifyUrl, setSpotifyUrl] = useState('');
+  const [soundcloudUrl, setSoundcloudUrl] = useState('');
+  const [instagramUrl, setInstagramUrl] = useState('');
+  const [bandLinks, setBandLinks] = useState<ExternalLinkItem[]>([]);
+  const [bandPhotos, setBandPhotos] = useState<MediaPhotoItem[]>([]);
+  const [discography, setDiscography] = useState<DiscographyItem[]>([]);
+  const [mediaSyncHint, setMediaSyncHint] = useState<string | null>(null);
+  const [discSyncHint, setDiscSyncHint] = useState<string | null>(null);
+  const discographyFlushRef = useRef<(() => DiscographyItem | null) | null>(
+    null,
+  );
+
+  // Compartilhados
   const [variant, setVariant] = useState<SketchVariant>('a');
   const [published, setPublished] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [storageNeedsSetup, setStorageNeedsSetup] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -163,6 +246,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
   const resetForm = useCallback(() => {
     setEditingId(null);
     setEditingStoragePath('');
+    setEditingPrevStoragePaths([]);
     setSelectedFile(null);
     setFilePreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -170,21 +254,33 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     });
     setImageUrl('');
     setDimensions({ width: 1200, height: 1200 });
+
     setTitle('');
     setAlt('');
     setCaption('');
     setLocation('');
     setDate('');
+
     setAlbum('');
     setArtist('');
     setYear('');
+    setCity('');
+    setMembers('');
     setRating(5);
     setNote('');
     setListenUrl('');
+    setSpotifyUrl('');
+    setSoundcloudUrl('');
+    setInstagramUrl('');
+    setBandLinks([]);
+    setBandPhotos([]);
+    setDiscography([]);
+    setMediaSyncHint(null);
+    setDiscSyncHint(null);
+
     setVariant('a');
     setPublished(true);
     setFormError(null);
-    setStorageNeedsSetup(false);
     setUploadProgress(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -209,9 +305,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
       return;
     }
     setFormError(null);
-    setStorageNeedsSetup(false);
     setSelectedFile(file);
-    setSourceMode('file');
 
     const objectUrl = URL.createObjectURL(file);
     setFilePreviewUrl((prev) => {
@@ -235,14 +329,95 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     [handlePickFile],
   );
 
-  const handleUrlBlur = useCallback(async () => {
-    const trimmed = imageUrl.trim();
-    if (!trimmed || validateImageUrl(trimmed)) return;
-    const dims = await extractImageDimensionsFromUrl(trimmed);
-    setDimensions(dims);
-  }, [imageUrl]);
+  const handleBandPhotosChange = useCallback(
+    (nextPhotos: MediaPhotoItem[], removedStoragePath?: string) => {
+      setBandPhotos(nextPhotos);
+      if (editingId && activeTab === 'recommendations') {
+        setMediaSyncHint('Salvando mídias na banda...');
+        void syncRecommendationBandPhotos(
+          editingId,
+          nextPhotos,
+          published,
+          removedStoragePath ? [removedStoragePath] : [],
+        )
+          .then((saved) => {
+            setEditingPrevStoragePaths((prev) => {
+              const set = new Set(
+                prev.filter((p) => p && p !== removedStoragePath),
+              );
+              for (const photo of saved) {
+                if (photo.storagePath) set.add(photo.storagePath);
+              }
+              return Array.from(set);
+            });
+            setMediaSyncHint(
+              `${saved.length} ${saved.length === 1 ? 'mídia salva' : 'mídias salvas'} na banda`,
+            );
+          })
+          .catch((err) => {
+            setMediaSyncHint(null);
+            setFormError(
+              err instanceof Error
+                ? err.message
+                : 'Erro ao salvar mídias da banda.',
+            );
+          });
+      } else if (nextPhotos.length > 0) {
+        setMediaSyncHint(
+          `${nextPhotos.length} ${nextPhotos.length === 1 ? 'mídia pronta' : 'mídias prontas'} · clique em publicar abaixo para salvar`,
+        );
+      } else {
+        setMediaSyncHint(null);
+      }
+    },
+    [activeTab, editingId, published],
+  );
 
-  const currentItems = useMemo(() => {
+  const handleDiscographyChange = useCallback(
+    (nextDiscs: DiscographyItem[], removedStoragePath?: string) => {
+      setDiscography(nextDiscs);
+      if (editingId && activeTab === 'recommendations') {
+        setDiscSyncHint('Salvando discografia na banda...');
+        void syncRecommendationDiscography(
+          editingId,
+          nextDiscs,
+          published,
+          removedStoragePath ? [removedStoragePath] : [],
+        )
+          .then((saved) => {
+            setEditingPrevStoragePaths((prev) => {
+              const set = new Set(
+                prev.filter((p) => p && p !== removedStoragePath),
+              );
+              for (const disc of saved) {
+                if (disc.storagePath) set.add(disc.storagePath);
+              }
+              return Array.from(set);
+            });
+            setDiscSyncHint(
+              `${saved.length} ${saved.length === 1 ? 'disco salvo' : 'discos salvos'} na banda`,
+            );
+          })
+          .catch((err) => {
+            setDiscSyncHint(null);
+            setFormError(
+              err instanceof Error
+                ? err.message
+                : 'Erro ao salvar discografia.',
+            );
+          });
+      } else if (nextDiscs.length > 0) {
+        setDiscSyncHint(
+          `${nextDiscs.length} ${nextDiscs.length === 1 ? 'disco pronto' : 'discos prontos'} · clique em publicar abaixo para salvar`,
+        );
+      } else {
+        setDiscSyncHint(null);
+      }
+    },
+    [activeTab, editingId, published],
+  );
+
+  const currentItems = useMemo<AdminRecord[]>(() => {
     if (activeTab === 'artworks') return artworks;
     if (activeTab === 'photos') return photos;
     return recommendations;
@@ -262,7 +437,6 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     setActiveTab('artworks');
     setEditingId(item.id);
     setEditingStoragePath(item.storagePath ?? '');
-    setSourceMode('url');
     setImageUrl(item.imageUrl);
     setDimensions({ width: item.width, height: item.height });
     setTitle(item.title ?? '');
@@ -276,7 +450,6 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     setActiveTab('photos');
     setEditingId(item.id);
     setEditingStoragePath(item.storagePath ?? '');
-    setSourceMode('url');
     setImageUrl(item.imageUrl);
     setDimensions({ width: item.width, height: item.height });
     setCaption(item.caption ?? '');
@@ -292,15 +465,23 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     setActiveTab('recommendations');
     setEditingId(item.id);
     setEditingStoragePath(item.storagePath ?? '');
-    setSourceMode('url');
+    setEditingPrevStoragePaths(collectRecommendationStoragePaths(item));
     setImageUrl(item.coverUrl);
     setDimensions({ width: item.width, height: item.height });
     setAlbum(item.album);
     setArtist(item.artist);
     setYear(item.year ?? '');
+    setCity(item.city ?? '');
+    setMembers(item.members ?? '');
     setRating(item.rating);
     setNote(item.note ?? '');
     setListenUrl(item.listenUrl ?? '');
+    setSpotifyUrl(item.spotifyUrl ?? '');
+    setSoundcloudUrl(item.soundcloudUrl ?? '');
+    setInstagramUrl(item.instagramUrl ?? '');
+    setBandLinks(item.bandLinks ?? []);
+    setBandPhotos(item.bandPhotos ?? []);
+    setDiscography(item.discography ?? []);
     setVariant(item.variant);
     setPublished(item.published);
   };
@@ -308,40 +489,35 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
-    setStorageNeedsSetup(false);
     setStatusMessage(null);
 
     if (activeTab === 'recommendations') {
-      if (!album.trim()) {
-        setFormError('Informe o nome do álbum.');
-        return;
-      }
       if (!artist.trim()) {
-        setFormError('Informe o nome do artista.');
+        setFormError('Informe o nome da banda ou artista.');
         return;
       }
-      const listenErr = validateOptionalListenUrl(listenUrl);
-      if (listenErr) {
-        setFormError(listenErr);
-        return;
+      const checks: Array<[string, string]> = [
+        [listenUrl, 'O link para ouvir'],
+        [spotifyUrl, 'O link do Spotify'],
+        [soundcloudUrl, 'O link do SoundCloud'],
+      ];
+      for (const [urlVal, label] of checks) {
+        const err = validateOptionalHttpsUrl(urlVal, label);
+        if (err) {
+          setFormError(err);
+          return;
+        }
       }
     }
 
-    if (sourceMode === 'file' && !selectedFile && !editingId) {
-      setFormError('Selecione uma imagem original ou troque para URL direta.');
+    if (!selectedFile && !editingId) {
+      setFormError('Selecione uma imagem do computador para continuar.');
       return;
-    }
-
-    if (sourceMode === 'url') {
-      const urlErr = validateImageUrl(imageUrl);
-      if (urlErr) {
-        setFormError(urlErr);
-        return;
-      }
     }
 
     setSubmitting(true);
     try {
+      const previousStoragePath = editingStoragePath;
       let finalUrl = imageUrl.trim();
       let finalStoragePath = editingStoragePath;
       let finalWidth = dimensions.width;
@@ -349,41 +525,15 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
 
       if (selectedFile) {
         setUploadProgress(5);
-        const folder =
-          activeTab === 'artworks'
-            ? 'artworks'
-            : activeTab === 'photos'
-              ? 'photos'
-              : 'covers';
-        try {
-          const uploaded = await uploadOriginalImageToStorage(
-            selectedFile,
-            folder,
-            (pct) => setUploadProgress(pct),
-          );
-          finalUrl = uploaded.url;
-          finalStoragePath = uploaded.storagePath;
-          finalWidth = uploaded.width;
-          finalHeight = uploaded.height;
-        } catch (storageError) {
-          const msg =
-            storageError instanceof Error
-              ? storageError.message
-              : String(storageError);
-          setStorageNeedsSetup(true);
-          setFormError(
-            msg.includes('unauthorized') ||
-              msg.includes('retry-limit') ||
-              msg.includes('storage')
-              ? 'O Firebase Storage ainda precisa ser ativado (ou liberado nas regras de Storage) no Console do Firebase para receber uploads diretos de arquivos.'
-              : `Falha no envio do arquivo: ${msg}`,
-          );
-          return;
-        }
-      } else if (finalUrl) {
-        const detected = await extractImageDimensionsFromUrl(finalUrl);
-        finalWidth = detected.width;
-        finalHeight = detected.height;
+        const uploaded = await uploadPortfolioImage(
+          selectedFile,
+          published,
+          (pct) => setUploadProgress(pct),
+        );
+        finalUrl = uploaded.url;
+        finalStoragePath = uploaded.storagePath;
+        finalWidth = uploaded.width;
+        finalHeight = uploaded.height;
       }
 
       const existingItem = editingId
@@ -404,8 +554,8 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
           published,
         };
         if (editingId) {
-          await updateArtwork(editingId, payload);
-          setStatusMessage('Arte atualizada.');
+          await updateArtwork(editingId, payload, previousStoragePath);
+          setStatusMessage('Arte atualizada no mural.');
         } else {
           await createArtwork(payload);
           setStatusMessage('Arte publicada no mural.');
@@ -425,22 +575,36 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
           published,
         };
         if (editingId) {
-          await updatePhoto(editingId, payload);
+          await updatePhoto(editingId, payload, previousStoragePath);
           setStatusMessage('Foto atualizada.');
         } else {
           await createPhoto(payload);
           setStatusMessage('Foto adicionada à galeria.');
         }
       } else {
+        const pendingDisc = discographyFlushRef.current?.();
+        const finalDiscography =
+          pendingDisc && discography.length < FIELD_LIMITS.maxDiscography
+            ? [...discography, pendingDisc]
+            : discography;
+
         const payload = {
-          album,
+          album: album.trim() || artist.trim(),
           artist,
           year,
+          city,
+          members,
           coverUrl: finalUrl,
           storagePath: finalStoragePath,
           rating,
           note,
           listenUrl,
+          spotifyUrl,
+          soundcloudUrl,
+          instagramUrl,
+          bandLinks,
+          bandPhotos,
+          discography: finalDiscography,
           width: finalWidth,
           height: finalHeight,
           variant,
@@ -448,11 +612,15 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
           published,
         };
         if (editingId) {
-          await updateRecommendation(editingId, payload);
-          setStatusMessage('Recomendação atualizada.');
+          await updateRecommendation(
+            editingId,
+            payload,
+            editingPrevStoragePaths,
+          );
+          setStatusMessage('Ficha da banda atualizada em recomendações.');
         } else {
           await createRecommendation(payload);
-          setStatusMessage('Disco adicionado às recomendações.');
+          setStatusMessage('Banda adicionada às recomendações.');
         }
       }
 
@@ -469,9 +637,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     }
   };
 
-  const handleDelete = async (
-    item: ArtworkRecord | PhotoRecord | RecommendationRecord,
-  ) => {
+  const handleDelete = async (item: AdminRecord) => {
     setFormError(null);
     try {
       if (activeTab === 'artworks') {
@@ -503,9 +669,16 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     }
   };
 
-  const handleTogglePublished = async (id: string, nextPublished: boolean) => {
+  const handleTogglePublished = async (
+    item: AdminRecord,
+    nextPublished: boolean,
+  ) => {
     try {
-      await togglePublished(activeTab, id, nextPublished);
+      const storagePaths =
+        activeTab === 'recommendations'
+          ? collectRecommendationStoragePaths(item as RecommendationRecord)
+          : item.storagePath;
+      await togglePublished(activeTab, item.id, nextPublished, storagePaths);
     } catch (error) {
       setFormError(
         error instanceof Error
@@ -515,10 +688,10 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
     }
   };
 
-  const previewUrl =
-    sourceMode === 'file'
-      ? filePreviewUrl || (editingId ? imageUrl : null)
-      : imageUrl.trim() || null;
+  const previewUrl = filePreviewUrl || (editingId ? imageUrl : null);
+
+  const activeSectionMeta =
+    SECTION_TABS.find((tab) => tab.id === activeTab) ?? SECTION_TABS[0];
 
   // 1) Carregando estado de autenticação
   if (!authReady) {
@@ -555,7 +728,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
               </h1>
               <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
                 Acesso exclusivo do artista para subir e organizar artes, fotos
-                e recomendações de discos.
+                e bandas recomendadas.
               </p>
             </div>
 
@@ -645,7 +818,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
   return (
     <section
       aria-label="Painel de curadoria do portfólio"
-      className="flex w-full max-w-[1040px] flex-col gap-5 pb-12"
+      className="flex w-full max-w-[1080px] flex-col gap-5 pb-12"
     >
       {/* Cabeçalho do estúdio */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--page-ink)]/20 pb-3">
@@ -661,11 +834,13 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={onBackToSite}
+            onClick={() =>
+              onNavigate ? onNavigate(activeSectionMeta.route) : onBackToSite()
+            }
             className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/40 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Ver site</span>
+            <span>{activeSectionMeta.viewLabel}</span>
           </button>
           <button
             type="button"
@@ -678,11 +853,11 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
         </div>
       </div>
 
-      {/* Abas das 3 coleções gerenciáveis */}
+      {/* 3 Abas Principais — espelho exato do site */}
       <div
         role="tablist"
         aria-label="Seções do portfólio"
-        className="flex flex-wrap items-center gap-6"
+        className="flex flex-wrap items-center gap-x-7 gap-y-2"
       >
         {SECTION_TABS.map((tab) => {
           const isActive = tab.id === activeTab;
@@ -720,8 +895,10 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
         </p>
       )}
 
-      {/* Layout em duas colunas: formulário de upload/edição à esquerda + lista ordenada à direita */}
-      <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-[400px_1fr]">
+      {activeTab === 'recommendations' && <ListeningSettingsPanel />}
+
+      {/* Layout em duas colunas: formulário à esquerda + lista ordenada à direita */}
+      <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-[440px_1fr]">
         {/* Coluna 1: Formulário */}
         <div className="pr-2 pb-2">
           <SketchBox
@@ -732,13 +909,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
           >
             <div className="flex items-center justify-between gap-2">
               <h2 className="font-sketch text-lg text-[var(--page-ink)]">
-                {editingId
-                  ? 'editar item'
-                  : activeTab === 'artworks'
-                    ? 'nova arte'
-                    : activeTab === 'photos'
-                      ? 'nova foto'
-                      : 'novo disco'}
+                {editingId ? 'editar item' : activeSectionMeta.newTitle}
               </h2>
               {editingId && (
                 <button
@@ -751,118 +922,66 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
               )}
             </div>
 
-            {/* Alternador de origem da imagem */}
-            <div className="grid grid-cols-2 gap-1 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 p-1">
-              <button
-                type="button"
-                onClick={() => setSourceMode('file')}
-                className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
-                  sourceMode === 'file'
-                    ? 'bg-[var(--page-surface)] text-[var(--page-ink)] shadow-xs'
-                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-                }`}
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Subir arquivo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourceMode('url')}
-                className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 text-xs font-medium transition-colors ${
-                  sourceMode === 'url'
-                    ? 'bg-[var(--page-surface)] text-[var(--page-ink)] shadow-xs'
-                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-                }`}
-              >
-                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>URL direta</span>
-              </button>
-            </div>
-
             <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-              {sourceMode === 'file' ? (
-                <div
-                  onDragOver={(e) => {
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    setIsDragging(true);
+                    fileInputRef.current?.click();
+                  }
+                }}
+                className={`flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-5 text-center transition-colors ${
+                  isDragging
+                    ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
+                    : 'border-[var(--page-ink)]/40 bg-[var(--page-surface-inner)]/40 hover:bg-[var(--page-hover-tint)]'
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void handlePickFile(file);
                   }}
-                  onDragLeave={() => setIsDragging(false)}
-                  onDrop={handleDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      fileInputRef.current?.click();
-                    }
-                  }}
-                  className={`flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-5 text-center transition-colors ${
-                    isDragging
-                      ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
-                      : 'border-[var(--page-ink)]/40 bg-[var(--page-surface-inner)]/40 hover:bg-[var(--page-hover-tint)]'
-                  }`}
-                >
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    className="hidden"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void handlePickFile(file);
-                    }}
+                />
+                {previewUrl ? (
+                  <ResolvedAdminImage
+                    src={previewUrl}
+                    alt="Prévia da imagem selecionada"
+                    className="max-h-44 max-w-full object-contain"
                   />
-                  {previewUrl ? (
-                    <img
-                      src={previewUrl}
-                      alt="Prévia da imagem selecionada"
-                      referrerPolicy="no-referrer"
-                      className="max-h-44 max-w-full object-contain"
-                    />
-                  ) : (
-                    <Upload
-                      className="h-6 w-6 text-[var(--page-ink-soft)]"
-                      aria-hidden="true"
-                    />
-                  )}
-                  <p className="text-xs text-[var(--page-ink)]">
-                    {selectedFile
-                      ? selectedFile.name
-                      : 'Clique ou arraste a imagem original (PNG, JPG ou WebP)'}
-                  </p>
-                  <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
-                    {selectedFile
-                      ? `${dimensions.width} × ${dimensions.height} px · ${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
-                      : 'Enviada sem perda de resolução (até 25 MB)'}
-                  </p>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>URL da imagem (https://...)</span>
-                    <input
-                      type="url"
-                      value={imageUrl}
-                      onChange={(e) => setImageUrl(e.target.value)}
-                      onBlur={() => void handleUrlBlur()}
-                      maxLength={FIELD_LIMITS.imageUrl}
-                      placeholder="https://..."
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
-                  {previewUrl && (
-                    <div className="flex items-center justify-center bg-[var(--page-surface-inner)]/50 p-2">
-                      <img
-                        src={previewUrl}
-                        alt="Prévia da imagem"
-                        referrerPolicy="no-referrer"
-                        className="max-h-36 max-w-full object-contain"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
+                ) : (
+                  <Upload
+                    className="h-6 w-6 text-[var(--page-ink-soft)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <p className="text-xs text-[var(--page-ink)]">
+                  {selectedFile
+                    ? selectedFile.name
+                    : editingId
+                      ? 'Clique ou arraste do computador para trocar a imagem'
+                      : activeTab === 'recommendations'
+                        ? 'Capa principal da banda / disco (subir do computador)'
+                        : 'Clique ou arraste a imagem do computador'}
+                </p>
+                <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                  {selectedFile
+                    ? `${dimensions.width} × ${dimensions.height} px · ${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
+                    : 'PNG, JPG, WebP, GIF ou AVIF · até 25 MB'}
+                </p>
+              </div>
 
               {/* Campos específicos: ARTES */}
               {activeTab === 'artworks' && (
@@ -939,29 +1058,44 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                 </>
               )}
 
-              {/* Campos específicos: RECOMENDAÇÕES */}
+              {/* Campos específicos: RECOMENDAÇÕES / BANDAS */}
               {activeTab === 'recommendations' && (
                 <>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Álbum *</span>
-                    <input
-                      type="text"
-                      required
-                      value={album}
-                      onChange={(e) => setAlbum(e.target.value)}
-                      maxLength={FIELD_LIMITS.album}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
-                  <div className="grid grid-cols-[1fr_92px] gap-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
                     <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Artista *</span>
+                      <span>Banda / Artista *</span>
                       <input
                         type="text"
                         required
                         value={artist}
                         onChange={(e) => setArtist(e.target.value)}
                         maxLength={FIELD_LIMITS.artist}
+                        placeholder="Nome da banda"
+                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Cidade</span>
+                      <input
+                        type="text"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        maxLength={FIELD_LIMITS.city}
+                        placeholder="Ex: São Paulo - SP"
+                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-[1fr_84px] gap-3">
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Disco / Lançamento em destaque (opcional)</span>
+                      <input
+                        type="text"
+                        value={album}
+                        onChange={(e) => setAlbum(e.target.value)}
+                        maxLength={FIELD_LIMITS.album}
+                        placeholder="Se vazio, usa o nome da banda"
                         className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                       />
                     </label>
@@ -972,10 +1106,23 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                         value={year}
                         onChange={(e) => setYear(e.target.value)}
                         maxLength={FIELD_LIMITS.year}
+                        placeholder="2025"
                         className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                       />
                     </label>
                   </div>
+
+                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                    <span>Integrantes</span>
+                    <input
+                      type="text"
+                      value={members}
+                      onChange={(e) => setMembers(e.target.value)}
+                      maxLength={FIELD_LIMITS.members}
+                      placeholder="Ex: Ana (voz), Pedro (guitarra), Lucas (bateria)"
+                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    />
+                  </label>
 
                   {/* Nota em estrelas */}
                   <div className="flex items-center justify-between gap-2">
@@ -1002,7 +1149,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                   </div>
 
                   <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Comentário sobre o disco (opcional)</span>
+                    <span>Anotação / Comentário sobre a banda</span>
                     <textarea
                       rows={3}
                       value={note}
@@ -1012,17 +1159,80 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                     />
                   </label>
 
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Link para ouvir (opcional, https://...)</span>
-                    <input
-                      type="url"
-                      value={listenUrl}
-                      onChange={(e) => setListenUrl(e.target.value)}
-                      maxLength={FIELD_LIMITS.listenUrl}
-                      placeholder="https://open.spotify.com/..."
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
+                  {/* Links principais da banda */}
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Link Spotify</span>
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={spotifyUrl}
+                        onChange={(e) => setSpotifyUrl(e.target.value)}
+                        maxLength={FIELD_LIMITS.listenUrl}
+                        placeholder="https://open.spotify.com/..."
+                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Link SoundCloud</span>
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={soundcloudUrl}
+                        onChange={(e) => setSoundcloudUrl(e.target.value)}
+                        maxLength={FIELD_LIMITS.listenUrl}
+                        placeholder="https://soundcloud.com/..."
+                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Insta da banda (@ ou link)</span>
+                      <input
+                        type="text"
+                        value={instagramUrl}
+                        onChange={(e) => setInstagramUrl(e.target.value)}
+                        maxLength={FIELD_LIMITS.listenUrl}
+                        placeholder="@banda ou https://instagram.com/..."
+                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                      <span>Outro link p/ ouvir (opcional)</span>
+                      <input
+                        type="text"
+                        inputMode="url"
+                        value={listenUrl}
+                        onChange={(e) => setListenUrl(e.target.value)}
+                        maxLength={FIELD_LIMITS.listenUrl}
+                        placeholder="Bandcamp, YouTube..."
+                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+
+                  <LinksListEditor
+                    title="Links extras da banda"
+                    items={bandLinks}
+                    maxItems={FIELD_LIMITS.maxBandLinks}
+                    onChange={setBandLinks}
+                  />
+
+                  <DiscographyEditor
+                    items={discography}
+                    published={published}
+                    syncHint={discSyncHint}
+                    pendingFlushRef={discographyFlushRef}
+                    onChange={handleDiscographyChange}
+                  />
+
+                  <MediaPhotosEditor
+                    title="Mídias da banda (fotos e posters de shows)"
+                    items={bandPhotos}
+                    maxItems={FIELD_LIMITS.maxBandPhotos}
+                    published={published}
+                    syncHint={mediaSyncHint}
+                    onChange={handleBandPhotosChange}
+                  />
                 </>
               )}
 
@@ -1078,43 +1288,31 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
               {formError && (
                 <div
                   role="alert"
-                  className="flex flex-col gap-2 border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] p-3 text-xs text-[var(--page-ink)]"
+                  className="border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] p-3 text-xs text-[var(--page-ink)]"
                 >
                   <p>{formError}</p>
-                  {storageNeedsSetup && (
-                    <div className="flex flex-wrap items-center gap-3 pt-0.5">
-                      <a
-                        href={FIREBASE_STORAGE_CONSOLE_URL}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="font-medium underline underline-offset-4"
-                      >
-                        Abrir Firebase Storage
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSourceMode('url');
-                          setSelectedFile(null);
-                          setFormError(null);
-                          setStorageNeedsSetup(false);
-                        }}
-                        className="cursor-pointer underline underline-offset-4"
-                      >
-                        Usar URL direta agora
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
 
               {statusMessage && (
-                <p
+                <div
                   role="status"
-                  className="text-xs font-medium text-[var(--page-ink)]"
+                  className="flex flex-wrap items-center justify-between gap-2 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 px-3 py-2 text-xs text-[var(--page-ink)]"
                 >
-                  {statusMessage}
-                </p>
+                  <span className="font-medium">{statusMessage}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigate
+                        ? onNavigate(activeSectionMeta.route)
+                        : onBackToSite()
+                    }
+                    className="inline-flex cursor-pointer items-center gap-1 font-medium underline underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
+                  >
+                    <span>{activeSectionMeta.viewLabel}</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               )}
 
               <button
@@ -1138,11 +1336,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
             <span>
               Ordem de exibição na aba{' '}
               <strong className="font-medium text-[var(--page-ink)]">
-                {activeTab === 'artworks'
-                  ? 'artes'
-                  : activeTab === 'photos'
-                    ? 'fotos'
-                    : 'recomendações'}
+                {activeSectionMeta.label}
               </strong>
             </span>
             <span className="tabular-nums">
@@ -1162,7 +1356,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                   nenhum item ainda
                 </p>
                 <p className="text-xs text-[var(--page-ink-soft)]">
-                  Use o formulário ao lado para subir o primeiro arquivo desta
+                  Use o formulário ao lado para adicionar o primeiro item desta
                   seção.
                 </p>
               </SketchBox>
@@ -1170,21 +1364,45 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
           ) : (
             <div className="flex flex-col gap-3.5">
               {currentItems.map((item, index) => {
-                const thumbUrl =
-                  'coverUrl' in item ? item.coverUrl : item.imageUrl;
-                const primaryLabel =
-                  'album' in item
-                    ? `${item.album} — ${item.artist}`
-                    : 'caption' in item
-                      ? item.caption || item.alt || `Foto ${index + 1}`
-                      : ('title' in item ? item.title : '') ||
-                        item.alt ||
-                        `Arte ${index + 1}`;
-                const secondaryParts = [
+                let thumbUrl = '';
+                let primaryLabel = '';
+                const secondaryParts: string[] = [
                   String(index + 1).padStart(2, '0'),
-                  `${item.width}×${item.height}`,
-                  item.published ? 'publicado' : 'rascunho',
                 ];
+
+                if (activeTab === 'artworks') {
+                  const art = item as ArtworkRecord;
+                  thumbUrl = art.imageUrl;
+                  primaryLabel = art.title || art.alt || `Arte ${index + 1}`;
+                  secondaryParts.push(`${art.width}×${art.height}`);
+                } else if (activeTab === 'photos') {
+                  const ph = item as PhotoRecord;
+                  thumbUrl = ph.imageUrl;
+                  primaryLabel = ph.caption || ph.alt || `Foto ${index + 1}`;
+                  secondaryParts.push(`${ph.width}×${ph.height}`);
+                } else {
+                  const band = item as RecommendationRecord;
+                  thumbUrl = band.coverUrl;
+                  primaryLabel =
+                    band.album && band.album !== band.artist
+                      ? `${band.artist} — ${band.album}`
+                      : band.artist;
+                  if (band.city) secondaryParts.push(band.city);
+                  const discCount = band.discography?.length ?? 0;
+                  if (discCount > 0) {
+                    secondaryParts.push(
+                      `${discCount} ${discCount === 1 ? 'disco' : 'discos'}`,
+                    );
+                  }
+                  const mediaCount = band.bandPhotos?.length ?? 0;
+                  if (mediaCount > 0) {
+                    secondaryParts.push(
+                      `${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`,
+                    );
+                  }
+                }
+
+                secondaryParts.push(item.published ? 'publicado' : 'rascunho');
 
                 const isDeleting = confirmDeleteId === item.id;
 
@@ -1196,11 +1414,9 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                       contentClassName="flex flex-wrap items-center gap-3.5 p-3 sm:flex-nowrap"
                     >
                       <div className="h-16 w-16 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
-                        <img
+                        <ResolvedAdminImage
                           src={thumbUrl}
                           alt={primaryLabel}
-                          referrerPolicy="no-referrer"
-                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       </div>
@@ -1209,7 +1425,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                         <p className="truncate text-sm font-medium text-[var(--page-ink)]">
                           {primaryLabel}
                         </p>
-                        <p className="mt-0.5 text-xs tabular-nums text-[var(--page-ink-soft)]">
+                        <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--page-ink-soft)]">
                           {secondaryParts.join(' · ')}
                         </p>
                       </div>
@@ -1236,7 +1452,7 @@ export function AdminPage({ onBackToSite }: AdminPageProps) {
                         <button
                           type="button"
                           onClick={() =>
-                            void handleTogglePublished(item.id, !item.published)
+                            void handleTogglePublished(item, !item.published)
                           }
                           aria-label={
                             item.published ? 'Ocultar do site' : 'Publicar no site'

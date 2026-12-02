@@ -21,7 +21,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
-  ADMIN_EMAIL,
+  ADMIN_EMAILS,
   auth,
   db,
   googleProvider,
@@ -61,9 +61,10 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      const normalizedEmail = nextUser.email?.toLowerCase() ?? '';
       const isBootstrappedOwner =
         Boolean(nextUser.emailVerified) &&
-        nextUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+        ADMIN_EMAILS.some((email) => email.toLowerCase() === normalizedEmail);
 
       let hasAdminRole = isBootstrappedOwner;
 

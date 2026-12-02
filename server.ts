@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchLatestLastFmTrack } from './server/lastfm.ts';
+import { fetchLatestListenBrainzTrack } from './server/listenbrainz.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,9 +13,16 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
-  // Proxy seguro no servidor para consultar a última música ouvida no Last.fm
-  app.get('/api/lastfm/recent', async (_req, res) => {
-    const result = await fetchLatestLastFmTrack();
+  // Proxy público gratuito para consultar a música atual ou recente no ListenBrainz
+  app.get('/api/listenbrainz/recent', async (req, res) => {
+    const rawUser = req.query.user;
+    const requestedUsername =
+      typeof rawUser === 'string'
+        ? rawUser
+        : Array.isArray(rawUser) && typeof rawUser[0] === 'string'
+          ? rawUser[0]
+          : undefined;
+    const result = await fetchLatestListenBrainzTrack(requestedUsername);
     res.setHeader(
       'Cache-Control',
       result.status === 200 && result.body.configured

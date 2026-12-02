@@ -20,13 +20,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^(https://|/).+",
-          "description": "URL HTTPS da imagem original no Firebase Storage ou caminho relativo permitido."
+          "pattern": "^(https://|/|media://).+",
+          "description": "Referência media:// no banco, URL HTTPS ou caminho relativo permitido."
         },
         "storagePath": {
           "type": "string",
           "maxLength": 300,
-          "description": "Caminho do arquivo no Firebase Storage para remoção limpa ao excluir."
+          "description": "Caminho/ID do asset de mídia para sincronização e remoção limpa."
         },
         "width": {
           "type": "integer",
@@ -110,13 +110,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^(https://|/).+",
-          "description": "URL HTTPS da foto original no Firebase Storage ou caminho relativo permitido."
+          "pattern": "^(https://|/|media://).+",
+          "description": "Referência media:// no banco, URL HTTPS ou caminho relativo permitido."
         },
         "storagePath": {
           "type": "string",
           "maxLength": 300,
-          "description": "Caminho do arquivo no Firebase Storage."
+          "description": "Caminho/ID do asset de mídia para sincronização e remoção limpa."
         },
         "width": {
           "type": "integer",
@@ -172,37 +172,47 @@
     },
     "Recommendation": {
       "title": "Recommendation",
-      "description": "Disco de vinil / álbum recomendado na aba /recomendacoes.",
+      "description": "Banda / artista e ficha musical recomendada na aba /recomendacoes (com links, discografia e mídias da banda + posters de shows).",
       "type": "object",
       "properties": {
         "album": {
           "type": "string",
           "minLength": 1,
           "maxLength": 140,
-          "description": "Nome do álbum."
+          "description": "Nome do álbum ou destaque principal."
         },
         "artist": {
           "type": "string",
           "minLength": 1,
           "maxLength": 120,
-          "description": "Nome do artista ou banda."
+          "description": "Nome da banda ou artista."
         },
         "year": {
           "type": "string",
           "maxLength": 10,
           "description": "Ano de lançamento opcional."
         },
+        "city": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Cidade de origem da banda."
+        },
+        "members": {
+          "type": "string",
+          "maxLength": 400,
+          "description": "Integrantes da banda."
+        },
         "coverUrl": {
           "type": "string",
           "minLength": 1,
           "maxLength": 2048,
-          "pattern": "^(https://|/).+",
-          "description": "URL HTTPS da capa do álbum."
+          "pattern": "^(https://|/|media://).+",
+          "description": "Referência media:// no banco, URL HTTPS ou caminho relativo da capa."
         },
         "storagePath": {
           "type": "string",
           "maxLength": 300,
-          "description": "Caminho do arquivo de capa no Firebase Storage."
+          "description": "Caminho/ID do asset de capa."
         },
         "rating": {
           "type": "integer",
@@ -211,13 +221,43 @@
         "note": {
           "type": "string",
           "maxLength": 800,
-          "description": "Comentário editorial opcional sobre o disco."
+          "description": "Comentário editorial opcional sobre a banda ou disco."
         },
         "listenUrl": {
           "type": "string",
           "maxLength": 1024,
           "pattern": "^(|https://.+)$",
-          "description": "Link HTTPS opcional para ouvir o álbum."
+          "description": "Link HTTPS opcional principal para ouvir."
+        },
+        "spotifyUrl": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(|https://.+)$",
+          "description": "Link HTTPS do Spotify da banda."
+        },
+        "soundcloudUrl": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(|https://.+)$",
+          "description": "Link HTTPS do SoundCloud da banda."
+        },
+        "instagramUrl": {
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(|https://.+)$",
+          "description": "Link HTTPS do Instagram da banda."
+        },
+        "bandLinks": {
+          "type": "array",
+          "description": "Lista limitada (máx 8) de links extras da banda ({label, url})."
+        },
+        "bandPhotos": {
+          "type": "array",
+          "description": "Lista limitada (máx 20) de mídias da banda (fotos e posters de shows) ({imageUrl, storagePath, caption})."
+        },
+        "discography": {
+          "type": "array",
+          "description": "Lista limitada (máx 16) de capas de álbuns e músicas ({title, year, coverUrl, storagePath, listenUrl})."
         },
         "width": {
           "type": "integer",
@@ -238,14 +278,14 @@
         },
         "published": {
           "type": "boolean",
-          "description": "Define se o disco está visível publicamente."
+          "description": "Define se a banda está visível publicamente."
         },
         "ownerId": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "UID do administrador que publicou a recomendação."
+          "description": "UID do administrador que publicou a ficha."
         },
         "createdAt": {
           "type": "string",
@@ -267,6 +307,64 @@
         "height",
         "variant",
         "sortOrder",
+        "published",
+        "ownerId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Imagem enviada pelo painel /admin e armazenada isoladamente sob demanda para carregamento leve das galerias.",
+      "type": "object",
+      "properties": {
+        "dataUrl": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 920000,
+          "pattern": "^data:image/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$",
+          "description": "Payload base64 de imagem (PNG/JPEG original ou WebP de alta fidelidade)."
+        },
+        "mimeType": {
+          "type": "string",
+          "enum": ["image/webp", "image/png", "image/jpeg"],
+          "description": "Tipo MIME validado da imagem."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Largura intrínseca em pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Altura intrínseca em pixels."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Sincronizado com o estado de publicação do item vinculado."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador proprietário."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização."
+        }
+      },
+      "required": [
+        "dataUrl",
+        "mimeType",
+        "width",
+        "height",
         "published",
         "ownerId",
         "createdAt",
@@ -313,6 +411,37 @@
         }
       },
       "required": ["uid", "email", "role", "createdAt", "updatedAt"]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Configurações públicas do portfólio (sem PII ou segredos), como o usuário público do ListenBrainz.",
+      "type": "object",
+      "properties": {
+        "listenbrainzUsername": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9._-]{0,64}$",
+          "description": "Nome de usuário público no ListenBrainz (vazio desativa o cartão)."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID do administrador que criou a configuração."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de criação."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp de atualização."
+        }
+      },
+      "required": ["listenbrainzUsername", "ownerId", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -326,7 +455,15 @@
     },
     "/recommendations/{recommendationId}": {
       "schema": { "$ref": "#/entities/Recommendation" },
-      "description": "Coleção de recomendações de LPs exibidas em /recomendacoes. Leitura pública apenas quando published == true; escrita restrita ao admin."
+      "description": "Coleção de bandas/artistas recomendados em /recomendacoes (com links, discografia e mídias da banda + posters de shows). Leitura pública apenas quando published == true; escrita restrita ao admin."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Imagens enviadas pelo painel /admin carregadas sob demanda por ID. Leitura por documento (get) apenas quando published == true; listagem e escrita restritas ao admin."
+    },
+    "/siteSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Configurações públicas sem PII (ex.: usuário público do ListenBrainz). Leitura por documento pública; escrita restrita ao admin."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

@@ -4,7 +4,11 @@ import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-export const ADMIN_EMAIL = 'kikocezario@gmail.com';
+export const ADMIN_EMAIL = 'juan.texugo.roxo@gmail.com';
+export const ADMIN_EMAILS = [
+  'juan.texugo.roxo@gmail.com',
+  'kikocezario@gmail.com',
+] as const;
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
 export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
 export const FIREBASE_STORAGE_CONSOLE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/storage`;

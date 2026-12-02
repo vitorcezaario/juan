@@ -59,9 +59,9 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
   return (
     <div
       ref={containerRef}
-      className="fixed top-4 right-4 z-30 sm:top-6 sm:right-6"
+      className="fixed bottom-4 left-4 z-30 sm:top-6 sm:right-6 sm:bottom-auto sm:left-auto"
     >
-      {/* Botão bem discreto de borrão/círculo rabiscado no canto superior direito */}
+      {/* Botão discreto de círculo rabiscado: canto inferior esquerdo no mobile (sem cobrir o topo) e superior direito no desktop */}
       <button
         type="button"
         onClick={() => setIsOpen((open) => !open)}
@@ -69,7 +69,7 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
         aria-haspopup="menu"
         aria-label="Escolher cor do site"
         title="Cor do site"
-        className="sketch-boil-hover inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full opacity-75 transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+        className="sketch-boil-hover inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 opacity-85 shadow-xs transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:bg-transparent sm:opacity-75 sm:shadow-none"
       >
         <svg
           viewBox="0 0 28 28"
@@ -94,7 +94,7 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
         </svg>
       </button>
 
-      {/* Menu compacto desenhado à mão com sombra hachurada */}
+      {/* Menu compacto desenhado à mão: abre para cima no mobile e para baixo no desktop */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -103,16 +103,16 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
             initial={
               prefersReducedMotion
                 ? { opacity: 0 }
-                : { opacity: 0, y: -4, scale: 0.97 }
+                : { opacity: 0, y: 4, scale: 0.97 }
             }
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={
               prefersReducedMotion
                 ? { opacity: 0 }
-                : { opacity: 0, y: -4, scale: 0.97 }
+                : { opacity: 0, y: 4, scale: 0.97 }
             }
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute top-12 right-0 w-40 origin-top-right"
+            className="absolute bottom-12 left-0 w-40 origin-bottom-left sm:top-12 sm:right-0 sm:bottom-auto sm:left-auto sm:origin-top-right"
           >
             <SketchBox
               variant="d"

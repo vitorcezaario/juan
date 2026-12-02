@@ -21,7 +21,7 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
     <div className="flex w-full flex-col items-center">
       <nav
         aria-label="Páginas do site"
-        className="flex items-center justify-center gap-6 sm:gap-11"
+        className="flex items-center justify-center gap-5 sm:gap-11"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = currentRoute === item.route;
@@ -44,7 +44,7 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
                 event.preventDefault();
                 onNavigate(item.route);
               }}
-              className={`font-sketch sketch-boil-hover relative inline-flex min-h-[44px] items-center px-2.5 py-1.5 text-[20px] tracking-[0.015em] whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)] sm:text-[23px] ${
+              className={`font-sketch sketch-boil-hover relative inline-flex min-h-[44px] items-center px-2 py-1.5 text-[18px] tracking-[0.015em] whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)] sm:px-2.5 sm:text-[23px] ${
                 isActive
                   ? 'text-[var(--page-ink)]'
                   : 'text-[var(--page-ink-soft)] opacity-60 hover:-rotate-1 hover:text-[var(--page-ink)] hover:opacity-100'

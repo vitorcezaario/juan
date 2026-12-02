@@ -153,7 +153,13 @@ export function FotosPage() {
       className="flex w-full flex-col items-center gap-4"
     >
       {/* Grade de revelações / fotos presas com fita no caderno */}
-      <div className="grid w-full max-w-[780px] grid-cols-2 gap-x-4 gap-y-6 px-1 pt-2 pb-1 sm:grid-cols-3 sm:gap-x-6 sm:gap-y-7">
+      <div
+        className={`grid w-full px-1 pt-3 pb-4 ${
+          photos.length === 1
+            ? 'max-w-[580px] grid-cols-1'
+            : 'max-w-[980px] grid-cols-1 gap-x-7 gap-y-9 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-10'
+        }`}
+      >
         {photos.map((photo, index) => {
           const frameNumber = String(index + 1).padStart(2, '0');
           const tiltClass = TILT_PATTERN[index % TILT_PATTERN.length];
@@ -178,7 +184,7 @@ export function FotosPage() {
                 delay: prefersReducedMotion ? 0 : Math.min(index, 6) * 0.035,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className={`group relative w-full cursor-pointer pr-1.5 pb-1.5 text-left transition-transform duration-200 ease-out hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[var(--page-ink)] motion-reduce:transform-none ${tiltClass}`}
+              className={`group relative w-full cursor-pointer pr-2 pb-2 text-left transition-transform duration-200 ease-out hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[var(--page-ink)] motion-reduce:transform-none ${tiltClass}`}
             >
               <SketchTapeStrip className={tapeClass} />
 
@@ -188,7 +194,7 @@ export function FotosPage() {
                 crosshatchShadow
                 bleedHover
                 className="w-full"
-                contentClassName="flex flex-col p-2.5 pb-2 sm:p-3 sm:pb-2.5"
+                contentClassName="flex flex-col p-3.5 pb-3 sm:p-4 sm:pb-3.5"
               >
                 <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
                   <GalleryArtworkImage
@@ -196,19 +202,23 @@ export function FotosPage() {
                     alt={photo.alt || photo.caption || `Foto ${frameNumber}`}
                     width={photo.width}
                     height={photo.height}
-                    priority={index < 3}
-                    sizes="(max-width: 640px) 44vw, 230px"
+                    priority={index < 4}
+                    sizes={
+                      photos.length === 1
+                        ? '(max-width: 640px) 92vw, 560px'
+                        : '(max-width: 640px) 92vw, 460px'
+                    }
                     className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
                   />
                 </div>
 
-                <div className="mt-2 flex items-center justify-between gap-2 px-0.5">
-                  <span className="font-sketch text-[12px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75">
+                <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
+                  <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75">
                     {frameNumber}
                   </span>
 
                   {photo.caption ? (
-                    <span className="font-sketch truncate text-[12px] text-[var(--page-ink)]">
+                    <span className="font-sketch truncate text-[14px] text-[var(--page-ink)]">
                       {photo.caption}
                     </span>
                   ) : (
@@ -257,7 +267,7 @@ export function FotosPage() {
               onClick={(event) => event.stopPropagation()}
               onTouchStart={handleTouchStart}
               onTouchEnd={handleTouchEnd}
-              className="flex w-full max-w-[720px] flex-col items-center gap-4"
+              className="flex w-full max-w-[960px] flex-col items-center gap-4"
             >
               <div className="flex w-full items-center justify-center gap-3 sm:gap-6">
                 {total > 1 && (
@@ -273,7 +283,7 @@ export function FotosPage() {
                   </button>
                 )}
 
-                <div className="w-full max-w-[580px] pr-2 pb-2">
+                <div className="w-full max-w-[820px] pr-2 pb-2">
                   <SketchBox
                     variant={activePhoto.variant}
                     doubleFrame
@@ -281,7 +291,7 @@ export function FotosPage() {
                     photoCorners
                     crosshatchShadow
                     className="paper-sheet-grain w-full"
-                    contentClassName="relative p-5 sm:p-7"
+                    contentClassName="relative p-4 sm:p-6"
                   >
                     <button
                       type="button"
@@ -331,9 +341,9 @@ export function FotosPage() {
                             : { opacity: 0, x: direction * -20 }
                         }
                         transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="flex flex-col gap-4"
+                        className="flex flex-col gap-3.5"
                       >
-                        <div className="flex aspect-[4/3] max-h-[58dvh] w-full items-center justify-center overflow-hidden bg-[var(--page-surface-inner)]/55">
+                        <div className="flex h-[58dvh] max-h-[72dvh] w-full items-center justify-center overflow-hidden sm:h-[68dvh]">
                           <GalleryArtworkImage
                             src={activePhoto.imageUrl}
                             alt={
@@ -344,8 +354,8 @@ export function FotosPage() {
                             width={activePhoto.width}
                             height={activePhoto.height}
                             priority
-                            sizes="(max-width: 640px) 92vw, 560px"
-                            className="max-h-full max-w-full object-contain"
+                            sizes="(max-width: 640px) 94vw, 780px"
+                            className="h-full w-full object-contain"
                           />
                         </div>
 

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { SketchBox } from './SketchPrimitives';
 import { DrawnVinylDisc } from './DrawnVinylDisc';
+import { subscribeListeningSettings } from '../lib/portfolioData';
 
-interface LastFmTrack {
+interface ListeningTrack {
   title: string;
   artist: string;
   album: string | null;
@@ -12,10 +13,11 @@ interface LastFmTrack {
   playedAtUnix: number | null;
 }
 
-interface LastFmResponse {
+interface ListeningResponse {
   configured: boolean;
-  missing?: Array<'LASTFM_API_KEY' | 'LASTFM_USERNAME'>;
-  track: LastFmTrack | null;
+  username?: string;
+  profileUrl?: string;
+  track: ListeningTrack | null;
   error?: string;
 }
 
@@ -47,22 +49,41 @@ function formatRelativeTimePtBr(unixSeconds: number): string {
   return `há ${months} meses`;
 }
 
-export function LastFmNowPlaying() {
-  const [data, setData] = useState<LastFmResponse | null>(null);
+export function ListenBrainzNowPlaying() {
+  const [settingsReady, setSettingsReady] = useState(false);
+  const [configuredUsername, setConfiguredUsername] = useState('');
+  const [data, setData] = useState<ListeningResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [coverFailed, setCoverFailed] = useState(false);
 
   useEffect(() => {
+    return subscribeListeningSettings(
+      (settings) => {
+        setConfiguredUsername(settings?.listenbrainzUsername ?? '');
+        setSettingsReady(true);
+      },
+      () => {
+        setConfiguredUsername('');
+        setSettingsReady(true);
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!settingsReady) return;
     let active = true;
 
     const loadRecentTrack = async () => {
       try {
-        const response = await fetch('/api/lastfm/recent', {
+        const endpoint = configuredUsername
+          ? `/api/listenbrainz/recent?user=${encodeURIComponent(configuredUsername)}`
+          : '/api/listenbrainz/recent';
+        const response = await fetch(endpoint, {
           headers: { Accept: 'application/json' },
         });
         if (!active) return;
 
-        const payload = (await response.json()) as LastFmResponse;
+        const payload = (await response.json()) as ListeningResponse;
         if (!active) return;
 
         setData(payload);
@@ -70,7 +91,10 @@ export function LastFmNowPlaying() {
       } catch {
         if (!active) return;
         setData({
-          configured: true,
+          configured: Boolean(configuredUsername),
+          profileUrl: configuredUsername
+            ? `https://listenbrainz.org/user/${encodeURIComponent(configuredUsername)}/`
+            : undefined,
           track: null,
           error: 'indisponível agora',
         });
@@ -99,10 +123,19 @@ export function LastFmNowPlaying() {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, []);
+  }, [settingsReady, configuredUsername]);
+
+  // Oculta completamente o cartão enquanto nenhum usuário do ListenBrainz estiver configurado
+  if (!settingsReady || (!isLoading && data?.configured === false)) {
+    return null;
+  }
 
   const track = data?.track ?? null;
   const safeTrackUrl = isSafeHttpUrl(track?.trackUrl) ? track.trackUrl : null;
+  const safeProfileUrl = isSafeHttpUrl(data?.profileUrl)
+    ? data.profileUrl
+    : null;
+  const safeCardUrl = safeTrackUrl ?? safeProfileUrl;
   const safeCoverUrl =
     !coverFailed && isSafeHttpUrl(track?.coverUrl) ? track.coverUrl : null;
 
@@ -110,11 +143,6 @@ export function LastFmNowPlaying() {
     track && !track.isNowPlaying && track.playedAtUnix
       ? formatRelativeTimePtBr(track.playedAtUnix)
       : null;
-
-  const missingUsernameOnly =
-    data?.configured === false &&
-    data.missing?.length === 1 &&
-    data.missing[0] === 'LASTFM_USERNAME';
 
   const cardInner = (
     <div className="flex items-center gap-3.5">
@@ -184,12 +212,15 @@ export function LastFmNowPlaying() {
               {track.artist}
             </p>
           </>
-        ) : data?.configured === false ? (
-          <p className="mt-0.5 text-[13.5px] leading-snug text-[var(--page-ink-soft)] opacity-85">
-            {missingUsernameOnly
-              ? 'faltando definir o usuário do last.fm'
-              : 'conectando ao last.fm'}
-          </p>
+        ) : safeProfileUrl ? (
+          <>
+            <p className="mt-0.5 truncate text-[15px] leading-snug text-[var(--page-ink)]">
+              ver perfil no listenbrainz
+            </p>
+            <p className="truncate text-[12.5px] leading-snug text-[var(--page-ink-soft)] opacity-85">
+              abrir histórico recente
+            </p>
+          </>
         ) : (
           <p className="mt-0.5 text-[13.5px] leading-snug text-[var(--page-ink-soft)] opacity-80">
             nenhuma faixa recente encontrada
@@ -197,12 +228,12 @@ export function LastFmNowPlaying() {
         )}
       </div>
 
-      {/* Seta sutil rabiscada quando houver link para a música */}
-      {safeTrackUrl && (
+      {/* Seta sutil rabiscada quando houver link para a música ou perfil */}
+      {safeCardUrl && (
         <svg
           viewBox="0 0 20 20"
           aria-hidden="true"
-          className="h-4 w-4 shrink-0 text-[var(--page-ink-soft)] opacity-65 transition-transform duration-150 group-hover/lfm:translate-x-0.5 group-hover/lfm:-translate-y-0.5 group-hover/lfm:text-[var(--page-accent)] group-hover/lfm:opacity-100"
+          className="h-4 w-4 shrink-0 text-[var(--page-ink-soft)] opacity-65 transition-transform duration-150 group-hover/lb:translate-x-0.5 group-hover/lb:-translate-y-0.5 group-hover/lb:text-[var(--page-accent)] group-hover/lb:opacity-100"
           fill="none"
         >
           <path
@@ -219,7 +250,7 @@ export function LastFmNowPlaying() {
 
   return (
     <aside
-      aria-label="Última música ouvida no Last.fm"
+      aria-label="Última música ouvida"
       className="mt-0.5 w-full max-w-[400px] pr-1.5 pb-1.5"
     >
       <SketchBox
@@ -229,12 +260,12 @@ export function LastFmNowPlaying() {
         className="w-full"
         contentClassName="p-0"
       >
-        {safeTrackUrl ? (
+        {safeCardUrl ? (
           <a
-            href={safeTrackUrl}
+            href={safeCardUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="group/lfm block px-3.5 py-2.5 transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+            className="group/lb block px-3.5 py-2.5 transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
           >
             {cardInner}
           </a>

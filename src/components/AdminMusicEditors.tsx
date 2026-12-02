@@ -1,0 +1,639 @@
+import {
+  useRef,
+  useState,
+  type DragEvent,
+  type MutableRefObject,
+} from 'react';
+import { Check, Plus, Trash2, Upload } from 'lucide-react';
+import { useResolvedMediaUrl } from '../lib/mediaStore';
+import {
+  FIELD_LIMITS,
+  normalizeHttpsUrl,
+  uploadPortfolioImage,
+  validateImageFile,
+  validateOptionalHttpsUrl,
+  type DiscographyItem,
+  type ExternalLinkItem,
+  type MediaPhotoItem,
+} from '../lib/portfolioData';
+
+function MiniMediaPreview({ src, alt }: { src: string; alt: string }) {
+  const { resolvedUrl } = useResolvedMediaUrl(src);
+  if (!resolvedUrl) {
+    return (
+      <div
+        aria-hidden="true"
+        className="h-full w-full animate-pulse bg-[var(--page-surface-inner)]/70"
+      />
+    );
+  }
+  return (
+    <img
+      src={resolvedUrl}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      decoding="async"
+      className="h-full w-full object-cover"
+    />
+  );
+}
+
+// ============================================================================
+// Editor de Links Extras da Banda
+// ============================================================================
+export function LinksListEditor({
+  title,
+  items,
+  maxItems,
+  onChange,
+}: {
+  title: string;
+  items: ExternalLinkItem[];
+  maxItems: number;
+  onChange: (next: ExternalLinkItem[]) => void;
+}) {
+  const [label, setLabel] = useState('');
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const handleAdd = () => {
+    setError(null);
+    const normalizedUrl = normalizeHttpsUrl(url);
+    if (!normalizedUrl) {
+      setError('Informe o endereço do link.');
+      return;
+    }
+    const err = validateOptionalHttpsUrl(normalizedUrl, 'O link');
+    if (err) {
+      setError(err);
+      return;
+    }
+    if (items.length >= maxItems) {
+      setError(`Limite de ${maxItems} links atingido.`);
+      return;
+    }
+    const cleanLabel =
+      label.trim().slice(0, FIELD_LIMITS.linkLabel) ||
+      normalizedUrl.replace(/^https:\/\/(www\.)?/i, '').split('/')[0] ||
+      'Link';
+
+    onChange([...items, { label: cleanLabel, url: normalizedUrl }]);
+    setLabel('');
+    setUrl('');
+  };
+
+  return (
+    <div className="flex flex-col gap-2 border border-[var(--page-ink)]/20 bg-[var(--page-surface-inner)]/25 p-3">
+      <div className="flex items-center justify-between text-xs text-[var(--page-ink-soft)]">
+        <span className="font-medium text-[var(--page-ink)]">{title}</span>
+        <span className="tabular-nums">
+          {items.length}/{maxItems}
+        </span>
+      </div>
+
+      {items.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {items.map((item, idx) => (
+            <div
+              key={`${item.url}-${idx}`}
+              className="flex items-center justify-between gap-2 border border-[var(--page-ink)]/20 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium text-[var(--page-ink)]">
+                  {item.label}
+                </p>
+                <p className="truncate text-[11px] text-[var(--page-ink-soft)]">
+                  {item.url}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onChange(items.filter((_, i) => i !== idx))}
+                aria-label="Remover link"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {items.length < maxItems && (
+        <div className="flex flex-col gap-2 pt-1">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[120px_1fr]">
+            <input
+              type="text"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+              maxLength={FIELD_LIMITS.linkLabel}
+              placeholder="Nome (ex: Bandcamp)"
+              className="min-h-[36px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+            />
+            <input
+              type="text"
+              inputMode="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              maxLength={FIELD_LIMITS.listenUrl}
+              placeholder="https://..."
+              className="min-h-[36px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={handleAdd}
+            className="inline-flex min-h-[34px] w-fit cursor-pointer items-center gap-1 border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-1 text-xs text-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Adicionar link</span>
+          </button>
+        </div>
+      )}
+
+      {error && <p className="text-[11px] text-[var(--page-accent)]">{error}</p>}
+    </div>
+  );
+}
+
+// ============================================================================
+// Editor de Mídias da Banda (fotos e posters de shows) — upload direto do PC
+// ============================================================================
+export function MediaPhotosEditor({
+  title,
+  items,
+  maxItems,
+  published,
+  syncHint,
+  onChange,
+}: {
+  title: string;
+  items: MediaPhotoItem[];
+  maxItems: number;
+  published: boolean;
+  syncHint?: string | null;
+  onChange: (next: MediaPhotoItem[], removedStoragePath?: string) => void;
+}) {
+  const [caption, setCaption] = useState('');
+  const [uploadingCount, setUploadingCount] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFilesUpload = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+
+    setError(null);
+    const remainingSlots = maxItems - items.length;
+    if (remainingSlots <= 0) {
+      setError(`Limite de ${maxItems} mídias atingido.`);
+      return;
+    }
+
+    const batch = files.slice(0, remainingSlots);
+    const skippedForLimit = files.length - batch.length;
+    const baseCaption = caption.trim().slice(0, FIELD_LIMITS.caption);
+    let workingItems = [...items];
+    const errors: string[] = [];
+
+    for (let idx = 0; idx < batch.length; idx++) {
+      const file = batch[idx];
+      setUploadingCount({ current: idx + 1, total: batch.length });
+
+      const validationErr = validateImageFile(file);
+      if (validationErr) {
+        errors.push(`${file.name}: ${validationErr}`);
+        continue;
+      }
+
+      try {
+        const uploaded = await uploadPortfolioImage(file, published);
+        workingItems = [
+          ...workingItems,
+          {
+            imageUrl: uploaded.url,
+            storagePath: uploaded.storagePath,
+            caption: batch.length === 1 ? baseCaption : '',
+          },
+        ];
+      } catch (err) {
+        errors.push(
+          `${file.name}: ${err instanceof Error ? err.message : 'Erro ao enviar imagem.'}`,
+        );
+      }
+    }
+
+    if (workingItems.length > items.length) {
+      onChange(workingItems);
+    }
+
+    setUploadingCount(null);
+    if (batch.length === 1 && errors.length === 0) {
+      setCaption('');
+    }
+    if (inputRef.current) {
+      inputRef.current.value = '';
+    }
+    if (skippedForLimit > 0) {
+      errors.push(
+        `${skippedForLimit} arquivo(s) ignorado(s) pelo limite máximo de ${maxItems} mídias.`,
+      );
+    }
+    if (errors.length > 0) {
+      setError(errors.join(' '));
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setIsDragging(false);
+    if (event.dataTransfer.files?.length) {
+      void handleFilesUpload(event.dataTransfer.files);
+    }
+  };
+
+  const uploading = uploadingCount !== null;
+
+  return (
+    <div className="flex flex-col gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface-inner)]/25 p-3">
+      <div className="flex items-center justify-between gap-2 text-xs text-[var(--page-ink-soft)]">
+        <span className="font-medium text-[var(--page-ink)]">{title}</span>
+        <span className="shrink-0 tabular-nums">
+          {items.length}/{maxItems}
+        </span>
+      </div>
+
+      {items.length > 0 && (
+        <div className="grid grid-cols-3 gap-2">
+          {items.map((photo, idx) => (
+            <div
+              key={`${photo.imageUrl}-${idx}`}
+              className="relative flex flex-col gap-1 border border-[var(--page-ink)]/20 bg-[var(--page-surface)] p-1"
+            >
+              <div className="aspect-square w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
+                <MiniMediaPreview
+                  src={photo.imageUrl}
+                  alt={photo.caption || `Mídia ${idx + 1}`}
+                />
+              </div>
+              {photo.caption && (
+                <p className="truncate text-[10px] text-[var(--page-ink-soft)]">
+                  {photo.caption}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const removed = items[idx];
+                  onChange(
+                    items.filter((_, i) => i !== idx),
+                    removed?.storagePath || removed?.imageUrl,
+                  );
+                }}
+                aria-label="Remover foto"
+                className="absolute top-1.5 right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center bg-[var(--page-surface)]/90 text-[var(--page-ink)] hover:text-[var(--page-accent)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {items.length < maxItems && (
+        <div className="flex flex-col gap-2 pt-0.5">
+          <input
+            type="text"
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            maxLength={FIELD_LIMITS.caption}
+            placeholder="Legenda opcional (para foto individual)"
+            className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+          />
+
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => {
+              if (!uploading) inputRef.current?.click();
+            }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && !uploading) {
+                e.preventDefault();
+                inputRef.current?.click();
+              }
+            }}
+            className={`flex cursor-pointer flex-col items-center justify-center gap-1 border border-dashed px-3 py-3 text-center transition-colors ${
+              isDragging
+                ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
+                : 'border-[var(--page-ink)]/40 bg-[var(--page-surface)] hover:bg-[var(--page-hover-tint)]'
+            } ${uploading ? 'pointer-events-none opacity-60' : ''}`}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files?.length) {
+                  void handleFilesUpload(e.target.files);
+                }
+              }}
+            />
+            <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--page-ink)]">
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {uploadingCount
+                  ? `Enviando ${uploadingCount.current} de ${uploadingCount.total}...`
+                  : 'Subir fotos ou pôsteres do computador'}
+              </span>
+            </div>
+            <span className="text-[11px] text-[var(--page-ink-soft)]">
+              Clique ou arraste (pode selecionar várias de uma vez)
+            </span>
+          </div>
+        </div>
+      )}
+
+      {syncHint && (
+        <p className="inline-flex items-center gap-1 text-[11px] text-[var(--page-ink-soft)]">
+          <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{syncHint}</span>
+        </p>
+      )}
+
+      {error && <p className="text-[11px] text-[var(--page-accent)]">{error}</p>}
+    </div>
+  );
+}
+
+// ============================================================================
+// Editor de Capas de Álbuns e Músicas da Banda
+// ============================================================================
+export function DiscographyEditor({
+  items,
+  published,
+  syncHint,
+  pendingFlushRef,
+  onChange,
+}: {
+  items: DiscographyItem[];
+  published: boolean;
+  syncHint?: string | null;
+  pendingFlushRef?: MutableRefObject<(() => DiscographyItem | null) | null>;
+  onChange: (next: DiscographyItem[], removedStoragePath?: string) => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [year, setYear] = useState('');
+  const [listenUrl, setListenUrl] = useState('');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [storagePath, setStoragePath] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  if (pendingFlushRef) {
+    pendingFlushRef.current = () => {
+      const cleanTitle = title.trim().slice(0, FIELD_LIMITS.album);
+      if (!cleanTitle && !coverUrl) return null;
+      const normalizedListen = normalizeHttpsUrl(listenUrl);
+      const listenErr = normalizedListen
+        ? validateOptionalHttpsUrl(normalizedListen, 'O link do álbum/música')
+        : null;
+      const flushed: DiscographyItem = {
+        title: cleanTitle || 'Lançamento',
+        year: year.trim().slice(0, FIELD_LIMITS.year),
+        coverUrl: coverUrl.trim(),
+        storagePath,
+        listenUrl: listenErr ? '' : normalizedListen,
+      };
+      setTitle('');
+      setYear('');
+      setListenUrl('');
+      setCoverUrl('');
+      setStoragePath('');
+      setError(null);
+      return flushed;
+    };
+  }
+
+  const handleCoverUpload = async (file: File) => {
+    setError(null);
+    const err = validateImageFile(file);
+    if (err) {
+      setError(err);
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await uploadPortfolioImage(file, published);
+      setCoverUrl(uploaded.url);
+      setStoragePath(uploaded.storagePath);
+      if (!title.trim()) {
+        const suggested = file.name
+          .replace(/\.[^.]+$/, '')
+          .replace(/[_-]+/g, ' ')
+          .trim()
+          .slice(0, FIELD_LIMITS.album);
+        if (suggested) setTitle(suggested);
+      }
+      if (fileRef.current) fileRef.current.value = '';
+    } catch (uploadErr) {
+      setError(
+        uploadErr instanceof Error
+          ? uploadErr.message
+          : 'Erro ao subir capa.',
+      );
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const handleAdd = () => {
+    setError(null);
+    const cleanTitle = title.trim().slice(0, FIELD_LIMITS.album);
+    if (!cleanTitle) {
+      setError('Informe o nome do álbum ou música.');
+      return;
+    }
+    if (items.length >= FIELD_LIMITS.maxDiscography) {
+      setError(`Limite de ${FIELD_LIMITS.maxDiscography} itens atingido.`);
+      return;
+    }
+    const normalizedListen = normalizeHttpsUrl(listenUrl);
+    if (normalizedListen) {
+      const listenErr = validateOptionalHttpsUrl(
+        normalizedListen,
+        'O link do álbum/música',
+      );
+      if (listenErr) {
+        setError(listenErr);
+        return;
+      }
+    }
+
+    onChange([
+      ...items,
+      {
+        title: cleanTitle,
+        year: year.trim().slice(0, FIELD_LIMITS.year),
+        coverUrl: coverUrl.trim(),
+        storagePath,
+        listenUrl: normalizedListen,
+      },
+    ]);
+    setTitle('');
+    setYear('');
+    setListenUrl('');
+    setCoverUrl('');
+    setStoragePath('');
+  };
+
+  return (
+    <div className="flex flex-col gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface-inner)]/25 p-3">
+      <div className="flex items-center justify-between text-xs text-[var(--page-ink-soft)]">
+        <span className="font-medium text-[var(--page-ink)]">
+          Capas dos álbuns e músicas
+        </span>
+        <span className="tabular-nums">
+          {items.length}/{FIELD_LIMITS.maxDiscography}
+        </span>
+      </div>
+
+      {items.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {items.map((disc, idx) => (
+            <div
+              key={`${disc.title}-${idx}`}
+              className="flex items-center gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface)] p-1.5 text-xs"
+            >
+              <div className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
+                {disc.coverUrl ? (
+                  <MiniMediaPreview src={disc.coverUrl} alt={disc.title} />
+                ) : null}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium text-[var(--page-ink)]">
+                  {disc.title}
+                </p>
+                <p className="truncate text-[11px] text-[var(--page-ink-soft)]">
+                  {[disc.year, disc.listenUrl ? 'com link' : '']
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const removed = items[idx];
+                  onChange(
+                    items.filter((_, i) => i !== idx),
+                    removed?.storagePath || removed?.coverUrl,
+                  );
+                }}
+                aria-label="Remover álbum ou música"
+                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {items.length < FIELD_LIMITS.maxDiscography && (
+        <div className="flex flex-col gap-2 pt-0.5">
+          <div className="grid grid-cols-[1fr_76px] gap-2">
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={FIELD_LIMITS.album}
+              placeholder="Nome do álbum ou música"
+              className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+            />
+            <input
+              type="text"
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              maxLength={FIELD_LIMITS.year}
+              placeholder="Ano"
+              className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+            />
+          </div>
+
+          <input
+            type="text"
+            inputMode="url"
+            value={listenUrl}
+            onChange={(e) => setListenUrl(e.target.value)}
+            maxLength={FIELD_LIMITS.listenUrl}
+            placeholder="Link para ouvir (opcional, Spotify/YouTube...)"
+            className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+          />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void handleCoverUpload(file);
+              }}
+            />
+            {coverUrl && (
+              <div className="h-9 w-9 shrink-0 overflow-hidden border border-[var(--page-ink)]/30 bg-[var(--page-surface)]">
+                <MiniMediaPreview src={coverUrl} alt="Prévia da capa" />
+              </div>
+            )}
+            <button
+              type="button"
+              disabled={uploading}
+              onClick={() => fileRef.current?.click()}
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/45 bg-[var(--page-surface)] px-3 py-1 text-xs text-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {uploading
+                  ? 'Enviando...'
+                  : coverUrl
+                    ? 'Trocar capa'
+                    : 'Subir capa'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleAdd}
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--page-ink)] bg-[var(--page-ink)] px-3 py-1 text-xs text-[var(--page-bg)] hover:opacity-90"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Adicionar</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {syncHint && (
+        <p className="inline-flex items-center gap-1 text-[11px] text-[var(--page-ink-soft)]">
+          <Check className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <span>{syncHint}</span>
+        </p>
+      )}
+
+      {error && <p className="text-[11px] text-[var(--page-accent)]">{error}</p>}
+    </div>
+  );
+}

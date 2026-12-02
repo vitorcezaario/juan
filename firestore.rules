@@ -33,9 +33,12 @@ service cloud.firestore {
       return isVerified() && request.auth.uid == userId;
     }
 
-    // Bootstrapped site owner (zero DB reads - safe inside allow list)
+    // Bootstrapped site admins (zero DB reads - safe inside allow list)
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'kikocezario@gmail.com';
+      return isVerified() && request.auth.token.email in [
+        'juan.texugo.roxo@gmail.com',
+        'kikocezario@gmail.com'
+      ];
     }
 
     // Full admin check for single-document reads and all writes
@@ -51,15 +54,26 @@ service cloud.firestore {
       return val is string && val.size() == 1 && val in ['a', 'b', 'c', 'd'];
     }
 
+    // Uses native string slicing instead of regex to stay well below Firestore's 10-regex evaluation limit
     function isValidImageUrl(val) {
-      return val is string && val.size() >= 1 && val.size() <= 2048 && val.matches('^(https://|/).+');
+      return val is string &&
+        val.size() >= 2 &&
+        val.size() <= 2048 &&
+        (
+          (val.size() >= 9 && val[0:8] == 'https://') ||
+          (val.size() >= 9 && val[0:8] == 'media://') ||
+          val[0:1] == '/'
+        );
     }
 
     function isValidOptionalHttpsUrl(data, field, maxLen) {
       return !(field in data) || (
         data[field] is string &&
         data[field].size() <= maxLen &&
-        data[field].matches('^(|https://.+)$')
+        (
+          data[field] == '' ||
+          (data[field].size() >= 9 && data[field][0:8] == 'https://')
+        )
       );
     }
 
@@ -69,6 +83,60 @@ service cloud.firestore {
 
     function isValidDimension(val) {
       return val is int && val >= 1 && val <= 20000;
+    }
+
+    // Pillar 5: Bounded array validators with explicit size and element shape checks
+    function isValidOptionalLinkList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (
+          data[field].size() == 0 || (
+            data[field][0] is map &&
+            data[field][0].keys().hasAll(['label', 'url']) &&
+            data[field][0].keys().hasOnly(['label', 'url']) &&
+            data[field][0].label is string && data[field][0].label.size() >= 1 && data[field][0].label.size() <= 80 &&
+            data[field][0].url is string && data[field][0].url.size() >= 9 && data[field][0].url.size() <= 1024 &&
+            data[field][0].url[0:8] == 'https://'
+          )
+        )
+      );
+    }
+
+    function isValidOptionalMediaList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (
+          data[field].size() == 0 || (
+            data[field][0] is map &&
+            data[field][0].keys().hasAll(['imageUrl']) &&
+            data[field][0].keys().hasOnly(['imageUrl', 'storagePath', 'caption']) &&
+            isValidImageUrl(data[field][0].imageUrl) &&
+            isValidOptionalString(data[field][0], 'storagePath', 300) &&
+            isValidOptionalString(data[field][0], 'caption', 160)
+          )
+        )
+      );
+    }
+
+    function isValidOptionalDiscographyList(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is list &&
+        data[field].size() <= maxLen &&
+        (
+          data[field].size() == 0 || (
+            data[field][0] is map &&
+            data[field][0].keys().hasAll(['title']) &&
+            data[field][0].keys().hasOnly(['title', 'year', 'coverUrl', 'storagePath', 'listenUrl']) &&
+            data[field][0].title is string && data[field][0].title.size() >= 1 && data[field][0].title.size() <= 140 &&
+            isValidOptionalString(data[field][0], 'year', 10) &&
+            (!('coverUrl' in data[field][0]) || data[field][0].coverUrl == '' || isValidImageUrl(data[field][0].coverUrl)) &&
+            isValidOptionalString(data[field][0], 'storagePath', 300) &&
+            isValidOptionalHttpsUrl(data[field][0], 'listenUrl', 1024)
+          )
+        )
+      );
     }
 
     // =========================================================================
@@ -129,22 +197,59 @@ service cloud.firestore {
         'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'album', 'artist', 'year', 'coverUrl', 'storagePath', 'rating',
-        'note', 'listenUrl', 'width', 'height', 'variant', 'sortOrder',
-        'published', 'ownerId', 'createdAt', 'updatedAt'
+        'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
+        'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
+        'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
+        'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
       data.album is string && data.album.size() >= 1 && data.album.size() <= 140 &&
       data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120 &&
       isValidOptionalString(data, 'year', 10) &&
+      isValidOptionalString(data, 'city', 100) &&
+      isValidOptionalString(data, 'members', 400) &&
       isValidImageUrl(data.coverUrl) &&
       isValidOptionalString(data, 'storagePath', 300) &&
       data.rating is int && data.rating >= 1 && data.rating <= 5 &&
       isValidOptionalString(data, 'note', 800) &&
       isValidOptionalHttpsUrl(data, 'listenUrl', 1024) &&
+      isValidOptionalHttpsUrl(data, 'spotifyUrl', 1024) &&
+      isValidOptionalHttpsUrl(data, 'soundcloudUrl', 1024) &&
+      isValidOptionalHttpsUrl(data, 'instagramUrl', 1024) &&
+      isValidOptionalLinkList(data, 'bandLinks', 8) &&
+      isValidOptionalMediaList(data, 'bandPhotos', 20) &&
+      isValidOptionalDiscographyList(data, 'discography', 16) &&
       isValidDimension(data.width) &&
       isValidDimension(data.height) &&
       isValidVariant(data.variant) &&
       data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000000 &&
+      data.published is bool &&
+      isValidId(data.ownerId) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidMediaAsset(data) {
+      return data.keys().hasAll([
+        'dataUrl', 'mimeType', 'width', 'height',
+        'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'dataUrl', 'mimeType', 'width', 'height',
+        'published', 'ownerId', 'createdAt', 'updatedAt'
+      ]) &&
+      data.dataUrl is string &&
+      data.dataUrl.size() >= 20 &&
+      data.dataUrl.size() <= 920000 &&
+      (
+        (data.dataUrl.size() > 23 && data.dataUrl[0:23] == 'data:image/webp;base64,') ||
+        (data.dataUrl.size() > 22 && data.dataUrl[0:22] == 'data:image/png;base64,') ||
+        (data.dataUrl.size() > 23 && data.dataUrl[0:23] == 'data:image/jpeg;base64,')
+      ) &&
+      data.mimeType is string &&
+      data.mimeType.size() <= 32 &&
+      data.mimeType in ['image/webp', 'image/png', 'image/jpeg'] &&
+      isValidDimension(data.width) &&
+      isValidDimension(data.height) &&
       data.published is bool &&
       isValidId(data.ownerId) &&
       data.createdAt is timestamp &&
@@ -159,6 +264,17 @@ service cloud.firestore {
       data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
       isValidOptionalString(data, 'displayName', 100) &&
       data.role is string && data.role.size() <= 16 && data.role in ['viewer', 'admin'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidSiteSettings(data) {
+      return data.keys().hasAll(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
+      data.keys().hasOnly(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
+      data.listenbrainzUsername is string &&
+      data.listenbrainzUsername.size() <= 64 &&
+      data.listenbrainzUsername.matches('^[a-zA-Z0-9._-]{0,64}$') &&
+      isValidId(data.ownerId) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -185,12 +301,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action: Edit artwork metadata or image
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'alt', 'imageUrl', 'storagePath', 'width', 'height',
             'variant', 'sortOrder', 'published', 'updatedAt'
           ])) ||
-          // Action: Reorder or toggle publish state
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'sortOrder', 'published', 'updatedAt'
           ]))
@@ -221,12 +335,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action: Edit photo details or image
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'caption', 'location', 'date', 'alt', 'imageUrl', 'storagePath',
             'width', 'height', 'variant', 'sortOrder', 'published', 'updatedAt'
           ])) ||
-          // Action: Reorder or toggle publish state
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'sortOrder', 'published', 'updatedAt'
           ]))
@@ -236,7 +348,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection: /recommendations/{recommendationId}
+    // Collection: /recommendations/{recommendationId} (Bandas & Discos)
     // =========================================================================
     match /recommendations/{recommendationId} {
       allow get: if isValidId(recommendationId) && (existing().published == true || isAdmin());
@@ -257,19 +369,79 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action: Edit LP details or cover
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'album', 'artist', 'year', 'coverUrl', 'storagePath', 'rating',
-            'note', 'listenUrl', 'width', 'height', 'variant', 'sortOrder',
-            'published', 'updatedAt'
+            'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
+            'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
+            'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
+            'sortOrder', 'published', 'updatedAt'
           ])) ||
-          // Action: Reorder or toggle publish state
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
             'sortOrder', 'published', 'updatedAt'
           ]))
         );
 
       allow delete: if isVerified() && isValidId(recommendationId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /media/{mediaId} (On-Demand Uploaded Image Payloads)
+    // =========================================================================
+    match /media/{mediaId} {
+      allow get: if isValidId(mediaId) && (existing().published == true || isAdmin());
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(mediaId) &&
+        isValidMediaAsset(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(mediaId) &&
+        isValidMediaAsset(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'published', 'updatedAt'
+          ]))
+        );
+
+      allow delete: if isVerified() && isValidId(mediaId) && isAdmin();
+    }
+
+    // =========================================================================
+    // Collection: /siteSettings/{settingId} (Public Non-PII Site Config)
+    // =========================================================================
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId in ['listening'];
+      allow list: if isBootstrappedAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(settingId) &&
+        settingId in ['listening'] &&
+        isValidSiteSettings(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(settingId) &&
+        settingId in ['listening'] &&
+        isValidSiteSettings(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'listenbrainzUsername', 'updatedAt'
+        ]);
+
+      allow delete: if isVerified() && isValidId(settingId) && isAdmin();
     }
 
     // =========================================================================
@@ -297,12 +469,10 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
-          // Action: Self display name refresh without touching role/email
           (isOwner(userId) &&
             incoming().role == existing().role &&
             incoming().email == existing().email &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
-          // Action: Admin updates profile or role
           (isAdmin() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'updatedAt']))
         );

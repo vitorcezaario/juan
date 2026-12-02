@@ -7,6 +7,7 @@ import {
   type SketchVariant,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
+import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   subscribePublishedArtworks,
@@ -23,6 +24,10 @@ export interface MuralSlot {
   height?: number;
 }
 
+interface ArtesPageProps {
+  onOpenAdmin?: () => void;
+}
+
 // Estrutura limpa exibida enquanto nenhuma arte foi publicada no banco de dados
 const EMPTY_MURAL_SLOTS: MuralSlot[] = [
   { id: 'slot-1', variant: 'a' },
@@ -31,9 +36,94 @@ const EMPTY_MURAL_SLOTS: MuralSlot[] = [
   { id: 'slot-4', variant: 'd' },
 ];
 
-export function ArtesPage() {
+interface AdaptiveFrameLayout {
+  wrapperClass: string;
+  aspectClass: string;
+  sizes: string;
+}
+
+/**
+ * Escolhe a proporção da moldura mais próxima da imagem real, mantendo limites
+ * equilibrados (entre 2:3 vertical e 16:9 horizontal) para que nenhuma arte
+ * fique estreita demais ou achatada demais na tela.
+ */
+function getAdaptiveMuralFrame(
+  width?: number,
+  height?: number,
+): AdaptiveFrameLayout {
+  if (!width || !height || width <= 0 || height <= 0) {
+    return {
+      wrapperClass: 'w-[min(100%,520px,60dvh)]',
+      aspectClass: 'aspect-square',
+      sizes: '(max-width: 640px) 92vw, 520px',
+    };
+  }
+
+  const ratio = width / height;
+
+  if (ratio < 0.71) {
+    return {
+      wrapperClass: 'w-[min(100%,390px,calc(62dvh*0.6667))]',
+      aspectClass: 'aspect-[2/3]',
+      sizes: '(max-width: 640px) 84vw, 390px',
+    };
+  }
+  if (ratio < 0.78) {
+    return {
+      wrapperClass: 'w-[min(100%,430px,calc(62dvh*0.75))]',
+      aspectClass: 'aspect-[3/4]',
+      sizes: '(max-width: 640px) 88vw, 430px',
+    };
+  }
+  if (ratio < 0.9) {
+    return {
+      wrapperClass: 'w-[min(100%,465px,calc(62dvh*0.8))]',
+      aspectClass: 'aspect-[4/5]',
+      sizes: '(max-width: 640px) 90vw, 465px',
+    };
+  }
+  if (ratio <= 1.12) {
+    return {
+      wrapperClass: 'w-[min(100%,520px,60dvh)]',
+      aspectClass: 'aspect-square',
+      sizes: '(max-width: 640px) 92vw, 520px',
+    };
+  }
+  if (ratio < 1.3) {
+    return {
+      wrapperClass: 'w-[min(100%,580px,calc(60dvh*1.25))]',
+      aspectClass: 'aspect-[5/4]',
+      sizes: '(max-width: 640px) 92vw, 580px',
+    };
+  }
+  if (ratio < 1.43) {
+    return {
+      wrapperClass: 'w-[min(100%,610px,calc(60dvh*1.3333))]',
+      aspectClass: 'aspect-[4/3]',
+      sizes: '(max-width: 640px) 92vw, 610px',
+    };
+  }
+  if (ratio < 1.64) {
+    return {
+      wrapperClass: 'w-[min(100%,650px,calc(58dvh*1.5))]',
+      aspectClass: 'aspect-[3/2]',
+      sizes: '(max-width: 640px) 94vw, 650px',
+    };
+  }
+  return {
+    wrapperClass: 'w-[min(100%,690px,calc(56dvh*1.7778))]',
+    aspectClass: 'aspect-[16/9]',
+    sizes: '(max-width: 640px) 94vw, 690px',
+  };
+}
+
+export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const prefersReducedMotion = useReducedMotion();
+  const { isAdmin } = useFirebaseAuth();
   const [artworks, setArtworks] = useState<ArtworkRecord[]>([]);
+  const [measuredDims, setMeasuredDims] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const touchStartXRef = useRef<number | null>(null);
@@ -63,10 +153,43 @@ export function ArtesPage() {
   }, [artworks]);
 
   const total = slots.length;
+  const hasMultiple = total > 1;
   const safeIndex = total > 0 ? currentIndex % total : 0;
   const activeSlot = slots[safeIndex];
   const prevSlot = slots[(safeIndex - 1 + total) % total];
   const nextSlot = slots[(safeIndex + 1) % total];
+
+  const activeDims = activeSlot
+    ? (measuredDims[activeSlot.id] ?? {
+        width: activeSlot.width,
+        height: activeSlot.height,
+      })
+    : undefined;
+
+  const frameLayout = useMemo(
+    () =>
+      activeSlot?.imageSrc
+        ? getAdaptiveMuralFrame(activeDims?.width, activeDims?.height)
+        : getAdaptiveMuralFrame(),
+    [activeSlot?.imageSrc, activeDims?.width, activeDims?.height],
+  );
+
+  const handleDimensionsLoaded = useCallback(
+    (slotId: string, dims: { width: number; height: number }) => {
+      setMeasuredDims((prev) => {
+        const current = prev[slotId];
+        if (
+          current &&
+          current.width === dims.width &&
+          current.height === dims.height
+        ) {
+          return prev;
+        }
+        return { ...prev, [slotId]: dims };
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     if (currentIndex >= total) {
@@ -75,14 +198,18 @@ export function ArtesPage() {
   }, [currentIndex, total]);
 
   // Pré-carrega e pré-decodifica as artes adjacentes para troca instantânea no mural
-  usePreloadGalleryImages([prevSlot?.imageSrc, nextSlot?.imageSrc]);
+  usePreloadGalleryImages(
+    hasMultiple ? [prevSlot?.imageSrc, nextSlot?.imageSrc] : [],
+  );
 
   const goPrev = useCallback(() => {
+    if (total <= 1) return;
     setDirection(-1);
     setCurrentIndex((prev) => (prev - 1 + total) % total);
   }, [total]);
 
   const goNext = useCallback(() => {
+    if (total <= 1) return;
     setDirection(1);
     setCurrentIndex((prev) => (prev + 1) % total);
   }, [total]);
@@ -97,6 +224,8 @@ export function ArtesPage() {
   );
 
   useEffect(() => {
+    if (!hasMultiple) return;
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'ArrowLeft') {
         goPrev();
@@ -107,14 +236,15 @@ export function ArtesPage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goNext, goPrev]);
+  }, [goNext, goPrev, hasMultiple]);
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (!hasMultiple) return;
     touchStartXRef.current = event.touches[0]?.clientX ?? null;
   };
 
   const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
-    if (touchStartXRef.current === null) return;
+    if (!hasMultiple || touchStartXRef.current === null) return;
     const endX = event.changedTouches[0]?.clientX ?? touchStartXRef.current;
     const deltaX = endX - touchStartXRef.current;
     touchStartXRef.current = null;
@@ -133,24 +263,28 @@ export function ArtesPage() {
       aria-label="Mural de artes"
       className="flex w-full flex-col items-center gap-5"
     >
-      {/* Linha principal: seta esquerda + mural central com hachura + seta direita */}
+      {/* Linha principal: seta esquerda + mural adaptável com hachura + seta direita */}
       <div className="flex w-full items-center justify-center gap-4 sm:gap-8">
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Arte anterior"
-          className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-transform duration-150 hover:-translate-x-1 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
-        >
-          <span className="sketch-boil-target">
-            <SketchArrow direction="left" />
-          </span>
-        </button>
+        {hasMultiple && (
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Arte anterior"
+            className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-transform duration-150 hover:-translate-x-1 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
+          >
+            <span className="sketch-boil-target">
+              <SketchArrow direction="left" />
+            </span>
+          </button>
+        )}
 
-        {/* Mural grande centralizado emoldurado como página de sketchbook/zine */}
+        {/* Mural centralizado que se adapta à proporção da imagem dentro de limites equilibrados */}
         <div
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
-          className="w-full max-w-[540px] pr-2 pb-2"
+          className={`shrink-0 pr-2 pb-2 transition-[width] duration-300 ease-out motion-reduce:transition-none ${
+            frameLayout.wrapperClass
+          } ${hasMultiple ? 'sm:max-w-[calc(100%-10rem)]' : ''}`}
         >
           <SketchBox
             variant={activeSlot.variant}
@@ -160,8 +294,10 @@ export function ArtesPage() {
             crosshatchShadow
             bleedHover
             label={`Mural de artes, quadro ${safeIndex + 1} de ${total}`}
-            className="aspect-square w-full max-h-[60dvh]"
-            contentClassName="relative h-full w-full overflow-hidden p-5 sm:p-7"
+            className={`w-full ${frameLayout.aspectClass}`}
+            contentClassName={`relative min-h-0 h-full w-full overflow-hidden ${
+              activeSlot.imageSrc ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'
+            }`}
           >
             <AnimatePresence mode="wait" initial={false} custom={direction}>
               <motion.div
@@ -179,17 +315,22 @@ export function ArtesPage() {
                     : { opacity: 0, x: direction * -24, rotate: direction * -0.6 }
                 }
                 transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className="flex h-full w-full items-center justify-center bg-[var(--page-surface-inner)]/55"
+                className={`flex h-full w-full items-center justify-center ${
+                  activeSlot.imageSrc ? '' : 'bg-[var(--page-surface-inner)]/55'
+                }`}
               >
                 {activeSlot.imageSrc ? (
                   <GalleryArtworkImage
                     src={activeSlot.imageSrc}
                     alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
-                    width={activeSlot.width}
-                    height={activeSlot.height}
+                    width={activeDims?.width}
+                    height={activeDims?.height}
                     priority
-                    sizes="(max-width: 640px) 92vw, 540px"
-                    className="max-h-full max-w-full object-contain"
+                    sizes={frameLayout.sizes}
+                    onDimensionsLoaded={(dims) =>
+                      handleDimensionsLoaded(activeSlot.id, dims)
+                    }
+                    className="h-full w-full object-contain"
                   />
                 ) : (
                   <div className="h-full w-full" />
@@ -199,16 +340,18 @@ export function ArtesPage() {
           </SketchBox>
         </div>
 
-        <button
-          type="button"
-          onClick={goNext}
-          aria-label="Próxima arte"
-          className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-transform duration-150 hover:translate-x-1 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
-        >
-          <span className="sketch-boil-target">
-            <SketchArrow direction="right" />
-          </span>
-        </button>
+        {hasMultiple && (
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Próxima arte"
+            className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-transform duration-150 hover:translate-x-1 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
+          >
+            <span className="sketch-boil-target">
+              <SketchArrow direction="right" />
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Título opcional discreto quando preenchido pelo artista */}
@@ -219,48 +362,61 @@ export function ArtesPage() {
       )}
 
       {/* Controles inferiores: bolinhas rabiscadas à mão (+ setas no mobile) */}
-      <div className="flex items-center justify-center gap-4">
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Arte anterior"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-        >
-          <SketchArrow direction="left" />
-        </button>
+      {hasMultiple && (
+        <div className="flex items-center justify-center gap-4">
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Arte anterior"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+          >
+            <SketchArrow direction="left" />
+          </button>
 
-        <div
-          role="tablist"
-          aria-label="Selecionar quadro do mural"
-          className="flex flex-wrap items-center justify-center gap-2.5"
-        >
-          {slots.map((slot, index) => {
-            const isActive = index === safeIndex;
-            return (
-              <button
-                key={slot.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-label={`Ir para arte ${index + 1}`}
-                onClick={() => goTo(index)}
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-              >
-                <SketchScribbleDot active={isActive} />
-              </button>
-            );
-          })}
+          <div
+            role="tablist"
+            aria-label="Selecionar quadro do mural"
+            className="flex flex-wrap items-center justify-center gap-2.5"
+          >
+            {slots.map((slot, index) => {
+              const isActive = index === safeIndex;
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={`Ir para arte ${index + 1}`}
+                  onClick={() => goTo(index)}
+                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                >
+                  <SketchScribbleDot active={isActive} />
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Próxima arte"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+          >
+            <SketchArrow direction="right" />
+          </button>
         </div>
+      )}
 
+      {/* Atalho discreto exibido apenas para o administrador autenticado */}
+      {isAdmin && onOpenAdmin && (
         <button
           type="button"
-          onClick={goNext}
-          aria-label="Próxima arte"
-          className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+          onClick={onOpenAdmin}
+          className="font-sketch cursor-pointer text-xs text-[var(--page-ink-soft)] underline decoration-[var(--page-ink)]/40 underline-offset-4 transition-colors hover:text-[var(--page-ink)] hover:decoration-[var(--page-accent)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
         >
-          <SketchArrow direction="right" />
+          gerenciar mural
         </button>
-      </div>
+      )}
     </section>
   );
 }
