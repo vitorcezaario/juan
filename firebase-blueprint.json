@@ -175,6 +175,11 @@
       "description": "Banda / artista e ficha musical recomendada na aba /recomendacoes (com links, discografia e mídias da banda + posters de shows).",
       "type": "object",
       "properties": {
+        "category": {
+          "type": "string",
+          "enum": ["artist", "album"],
+          "description": "Define se a recomendação aparece em Artistas ou Álbuns."
+        },
         "album": {
           "type": "string",
           "minLength": 1,

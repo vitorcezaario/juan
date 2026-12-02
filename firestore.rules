@@ -197,11 +197,12 @@ service cloud.firestore {
         'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
+        'category', 'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
         'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
         'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
         'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
+      (!('category' in data) || (data.category is string && data.category in ['artist', 'album'])) &&
       data.album is string && data.album.size() >= 1 && data.album.size() <= 140 &&
       data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120 &&
       isValidOptionalString(data, 'year', 10) &&
@@ -370,7 +371,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         (
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
+            'category', 'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
             'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
             'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
             'sortOrder', 'published', 'updatedAt'

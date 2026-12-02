@@ -49,6 +49,7 @@ import {
   type MediaPhotoItem,
   type PhotoRecord,
   type PortfolioCollectionName,
+  type RecommendationCategory,
   type RecommendationRecord,
 } from '../lib/portfolioData';
 import type { PageRoute } from '../components/SiteNav';
@@ -99,7 +100,7 @@ const SECTION_TABS: {
     label: 'recomendações',
     route: '/recomendacoes',
     viewLabel: 'Ver recomendações',
-    newTitle: 'nova banda / disco',
+    newTitle: 'nova recomendação',
   },
 ];
 
@@ -174,7 +175,12 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [location, setLocation] = useState('');
   const [date, setDate] = useState('');
 
-  // Campos de Bandas / Recomendações
+  // Campos de Artistas e Álbuns (Recomendações)
+  const [recCategory, setRecCategory] =
+    useState<RecommendationCategory>('artist');
+  const [recListFilter, setRecListFilter] = useState<
+    'all' | RecommendationCategory
+  >('all');
   const [album, setAlbum] = useState('');
   const [artist, setArtist] = useState('');
   const [year, setYear] = useState('');
@@ -261,6 +267,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setLocation('');
     setDate('');
 
+    setRecCategory('artist');
     setAlbum('');
     setArtist('');
     setYear('');
@@ -423,6 +430,30 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     return recommendations;
   }, [activeTab, artworks, photos, recommendations]);
 
+  const displayedItems = useMemo<AdminRecord[]>(() => {
+    if (activeTab !== 'recommendations' || recListFilter === 'all') {
+      return currentItems;
+    }
+    return recommendations.filter((item) => {
+      const cat: RecommendationCategory =
+        item.category === 'album' ? 'album' : 'artist';
+      return cat === recListFilter;
+    });
+  }, [activeTab, currentItems, recListFilter, recommendations]);
+
+  const recCounts = useMemo(() => {
+    let artistCount = 0;
+    let albumCount = 0;
+    for (const item of recommendations) {
+      if (item.category === 'album') {
+        albumCount += 1;
+      } else {
+        artistCount += 1;
+      }
+    }
+    return { total: recommendations.length, artistCount, albumCount };
+  }, [recommendations]);
+
   const nextSortOrder = useMemo(() => {
     if (currentItems.length === 0) return 10;
     const maxOrder = currentItems.reduce(
@@ -468,6 +499,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setEditingPrevStoragePaths(collectRecommendationStoragePaths(item));
     setImageUrl(item.coverUrl);
     setDimensions({ width: item.width, height: item.height });
+    setRecCategory(item.category === 'album' ? 'album' : 'artist');
     setAlbum(item.album);
     setArtist(item.artist);
     setYear(item.year ?? '');
@@ -492,6 +524,10 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setStatusMessage(null);
 
     if (activeTab === 'recommendations') {
+      if (recCategory === 'album' && !album.trim()) {
+        setFormError('Informe o nome do álbum.');
+        return;
+      }
       if (!artist.trim()) {
         setFormError('Informe o nome da banda ou artista.');
         return;
@@ -589,6 +625,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             : discography;
 
         const payload = {
+          category: recCategory,
           album: album.trim() || artist.trim(),
           artist,
           year,
@@ -617,10 +654,18 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             payload,
             editingPrevStoragePaths,
           );
-          setStatusMessage('Ficha da banda atualizada em recomendações.');
+          setStatusMessage(
+            recCategory === 'album'
+              ? 'Álbum atualizado em recomendações.'
+              : 'Ficha do artista atualizada em recomendações.',
+          );
         } else {
           await createRecommendation(payload);
-          setStatusMessage('Banda adicionada às recomendações.');
+          setStatusMessage(
+            recCategory === 'album'
+              ? 'Álbum adicionado às recomendações.'
+              : 'Artista adicionado às recomendações.',
+          );
         }
       }
 
@@ -659,9 +704,17 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
   };
 
-  const handleReorder = async (index: number, delta: -1 | 1) => {
+  const handleReorder = async (visibleIndex: number, delta: -1 | 1) => {
+    const itemA = displayedItems[visibleIndex];
+    const itemB = displayedItems[visibleIndex + delta];
+    if (!itemA || !itemB) return;
+
+    const indexA = currentItems.findIndex((x) => x.id === itemA.id);
+    const indexB = currentItems.findIndex((x) => x.id === itemB.id);
+    if (indexA < 0 || indexB < 0) return;
+
     try {
-      await swapItemsOrder(activeTab, currentItems, index, index + delta);
+      await swapItemsOrder(activeTab, currentItems, indexA, indexB);
     } catch (error) {
       setFormError(
         error instanceof Error ? error.message : 'Erro ao reordenar itens.',
@@ -923,6 +976,43 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             </div>
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
+              {activeTab === 'recommendations' && (
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs text-[var(--page-ink-soft)]">
+                    Exibir em Recomendações na aba:
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Categoria da recomendação"
+                    className="grid grid-cols-2 gap-2"
+                  >
+                    {(
+                      [
+                        { id: 'artist', label: 'Artistas' },
+                        { id: 'album', label: 'Álbuns' },
+                      ] as const
+                    ).map((opt) => {
+                      const isSelected = recCategory === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setRecCategory(opt.id)}
+                          aria-pressed={isSelected}
+                          className={`font-sketch min-h-[40px] cursor-pointer border px-3 py-1.5 text-base whitespace-nowrap transition-colors ${
+                            isSelected
+                              ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                              : 'border-[var(--page-ink)]/35 bg-[var(--page-surface)] text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div
                 onDragOver={(e) => {
                   e.preventDefault();
@@ -973,7 +1063,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     : editingId
                       ? 'Clique ou arraste do computador para trocar a imagem'
                       : activeTab === 'recommendations'
-                        ? 'Capa principal da banda / disco (subir do computador)'
+                        ? recCategory === 'album'
+                          ? 'Capa do álbum (subir do computador)'
+                          : 'Foto ou capa do artista / banda (subir do computador)'
                         : 'Clique ou arraste a imagem do computador'}
                 </p>
                 <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
@@ -1058,71 +1150,116 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                 </>
               )}
 
-              {/* Campos específicos: RECOMENDAÇÕES / BANDAS */}
+              {/* Campos específicos: RECOMENDAÇÕES (ARTISTAS OU ÁLBUNS) */}
               {activeTab === 'recommendations' && (
                 <>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Banda / Artista *</span>
-                      <input
-                        type="text"
-                        required
-                        value={artist}
-                        onChange={(e) => setArtist(e.target.value)}
-                        maxLength={FIELD_LIMITS.artist}
-                        placeholder="Nome da banda"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Cidade</span>
-                      <input
-                        type="text"
-                        value={city}
-                        onChange={(e) => setCity(e.target.value)}
-                        maxLength={FIELD_LIMITS.city}
-                        placeholder="Ex: São Paulo - SP"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                  </div>
+                  {recCategory === 'album' ? (
+                    <>
+                      <div className="grid grid-cols-[1fr_84px] gap-3">
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Nome do álbum *</span>
+                          <input
+                            type="text"
+                            required
+                            value={album}
+                            onChange={(e) => setAlbum(e.target.value)}
+                            maxLength={FIELD_LIMITS.album}
+                            placeholder="Ex: Clube da Esquina"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Ano</span>
+                          <input
+                            type="text"
+                            value={year}
+                            onChange={(e) => setYear(e.target.value)}
+                            maxLength={FIELD_LIMITS.year}
+                            placeholder="1972"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                      </div>
 
-                  <div className="grid grid-cols-[1fr_84px] gap-3">
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Disco / Lançamento em destaque (opcional)</span>
-                      <input
-                        type="text"
-                        value={album}
-                        onChange={(e) => setAlbum(e.target.value)}
-                        maxLength={FIELD_LIMITS.album}
-                        placeholder="Se vazio, usa o nome da banda"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Ano</span>
-                      <input
-                        type="text"
-                        value={year}
-                        onChange={(e) => setYear(e.target.value)}
-                        maxLength={FIELD_LIMITS.year}
-                        placeholder="2025"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                  </div>
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Artista / Banda *</span>
+                        <input
+                          type="text"
+                          required
+                          value={artist}
+                          onChange={(e) => setArtist(e.target.value)}
+                          maxLength={FIELD_LIMITS.artist}
+                          placeholder="Nome do artista ou banda"
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Banda / Artista *</span>
+                          <input
+                            type="text"
+                            required
+                            value={artist}
+                            onChange={(e) => setArtist(e.target.value)}
+                            maxLength={FIELD_LIMITS.artist}
+                            placeholder="Nome da banda"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Cidade</span>
+                          <input
+                            type="text"
+                            value={city}
+                            onChange={(e) => setCity(e.target.value)}
+                            maxLength={FIELD_LIMITS.city}
+                            placeholder="Ex: São Paulo - SP"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                      </div>
 
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Integrantes</span>
-                    <input
-                      type="text"
-                      value={members}
-                      onChange={(e) => setMembers(e.target.value)}
-                      maxLength={FIELD_LIMITS.members}
-                      placeholder="Ex: Ana (voz), Pedro (guitarra), Lucas (bateria)"
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
+                      <div className="grid grid-cols-[1fr_84px] gap-3">
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Disco / Lançamento em destaque (opcional)</span>
+                          <input
+                            type="text"
+                            value={album}
+                            onChange={(e) => setAlbum(e.target.value)}
+                            maxLength={FIELD_LIMITS.album}
+                            placeholder="Se vazio, usa o nome da banda"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Ano</span>
+                          <input
+                            type="text"
+                            value={year}
+                            onChange={(e) => setYear(e.target.value)}
+                            maxLength={FIELD_LIMITS.year}
+                            placeholder="2025"
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Integrantes</span>
+                        <input
+                          type="text"
+                          value={members}
+                          onChange={(e) => setMembers(e.target.value)}
+                          maxLength={FIELD_LIMITS.members}
+                          placeholder="Ex: Ana (voz), Pedro (guitarra), Lucas (bateria)"
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                    </>
+                  )}
 
                   {/* Nota em estrelas */}
                   <div className="flex items-center justify-between gap-2">
@@ -1149,7 +1286,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   </div>
 
                   <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Anotação / Comentário sobre a banda</span>
+                    <span>
+                      {recCategory === 'album'
+                        ? 'Anotação / Comentário sobre o álbum'
+                        : 'Anotação / Comentário sobre a banda'}
+                    </span>
                     <textarea
                       rows={3}
                       value={note}
@@ -1159,7 +1300,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     />
                   </label>
 
-                  {/* Links principais da banda */}
+                  {/* Links principais */}
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
                       <span>Link Spotify</span>
@@ -1186,7 +1327,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       />
                     </label>
                     <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Insta da banda (@ ou link)</span>
+                      <span>
+                        {recCategory === 'album'
+                          ? 'Insta do artista (opcional)'
+                          : 'Insta da banda (@ ou link)'}
+                      </span>
                       <input
                         type="text"
                         value={instagramUrl}
@@ -1211,22 +1356,32 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   </div>
 
                   <LinksListEditor
-                    title="Links extras da banda"
+                    title={
+                      recCategory === 'album'
+                        ? 'Links extras do álbum'
+                        : 'Links extras da banda'
+                    }
                     items={bandLinks}
                     maxItems={FIELD_LIMITS.maxBandLinks}
                     onChange={setBandLinks}
                   />
 
-                  <DiscographyEditor
-                    items={discography}
-                    published={published}
-                    syncHint={discSyncHint}
-                    pendingFlushRef={discographyFlushRef}
-                    onChange={handleDiscographyChange}
-                  />
+                  {recCategory === 'artist' && (
+                    <DiscographyEditor
+                      items={discography}
+                      published={published}
+                      syncHint={discSyncHint}
+                      pendingFlushRef={discographyFlushRef}
+                      onChange={handleDiscographyChange}
+                    />
+                  )}
 
                   <MediaPhotosEditor
-                    title="Mídias da banda (fotos e posters de shows)"
+                    title={
+                      recCategory === 'album'
+                        ? 'Mídias do álbum (encarte, fotos extras)'
+                        : 'Mídias da banda (fotos e posters de shows)'
+                    }
                     items={bandPhotos}
                     maxItems={FIELD_LIMITS.maxBandPhotos}
                     published={published}
@@ -1332,7 +1487,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
 
         {/* Coluna 2: Lista de itens cadastrados */}
         <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between text-xs text-[var(--page-ink-soft)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--page-ink-soft)]">
             <span>
               Ordem de exibição na aba{' '}
               <strong className="font-medium text-[var(--page-ink)]">
@@ -1340,12 +1495,49 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               </strong>
             </span>
             <span className="tabular-nums">
-              {currentItems.length}{' '}
-              {currentItems.length === 1 ? 'item' : 'itens'}
+              {displayedItems.length}{' '}
+              {displayedItems.length === 1 ? 'item' : 'itens'}
             </span>
           </div>
 
-          {currentItems.length === 0 ? (
+          {activeTab === 'recommendations' && (
+            <div
+              role="group"
+              aria-label="Filtrar recomendações por tipo"
+              className="flex flex-wrap items-center gap-2 border-b border-[var(--page-ink)]/15 pb-2.5"
+            >
+              {(
+                [
+                  { id: 'all', label: 'Todos', count: recCounts.total },
+                  {
+                    id: 'artist',
+                    label: 'Artistas',
+                    count: recCounts.artistCount,
+                  },
+                  { id: 'album', label: 'Álbuns', count: recCounts.albumCount },
+                ] as const
+              ).map((flt) => {
+                const isSelected = recListFilter === flt.id;
+                return (
+                  <button
+                    key={flt.id}
+                    type="button"
+                    onClick={() => setRecListFilter(flt.id)}
+                    className={`inline-flex min-h-[34px] cursor-pointer items-baseline gap-1.5 border px-3 py-1 text-xs whitespace-nowrap transition-colors ${
+                      isSelected
+                        ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                        : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                    }`}
+                  >
+                    <span>{flt.label}</span>
+                    <span className="tabular-nums opacity-75">{flt.count}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {displayedItems.length === 0 ? (
             <div className="pr-2 pb-2">
               <SketchBox
                 variant="b"
@@ -1363,7 +1555,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             </div>
           ) : (
             <div className="flex flex-col gap-3.5">
-              {currentItems.map((item, index) => {
+              {displayedItems.map((item, index) => {
                 let thumbUrl = '';
                 let primaryLabel = '';
                 const secondaryParts: string[] = [
@@ -1382,14 +1574,21 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   secondaryParts.push(`${ph.width}×${ph.height}`);
                 } else {
                   const band = item as RecommendationRecord;
+                  const isAlbum = band.category === 'album';
                   thumbUrl = band.coverUrl;
-                  primaryLabel =
-                    band.album && band.album !== band.artist
+                  primaryLabel = isAlbum
+                    ? `${band.album} — ${band.artist}`
+                    : band.album && band.album !== band.artist
                       ? `${band.artist} — ${band.album}`
                       : band.artist;
-                  if (band.city) secondaryParts.push(band.city);
+                  secondaryParts.push(isAlbum ? 'álbum' : 'artista');
+                  if (isAlbum && band.year) {
+                    secondaryParts.push(band.year);
+                  } else if (band.city) {
+                    secondaryParts.push(band.city);
+                  }
                   const discCount = band.discography?.length ?? 0;
-                  if (discCount > 0) {
+                  if (!isAlbum && discCount > 0) {
                     secondaryParts.push(
                       `${discCount} ${discCount === 1 ? 'disco' : 'discos'}`,
                     );
@@ -1443,7 +1642,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                         <button
                           type="button"
                           onClick={() => void handleReorder(index, 1)}
-                          disabled={index === currentItems.length - 1}
+                          disabled={index === displayedItems.length - 1}
                           aria-label="Mover para baixo"
                           className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
                         >

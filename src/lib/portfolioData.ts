@@ -110,8 +110,11 @@ export interface PhotoRecord {
   updatedAt?: Timestamp;
 }
 
+export type RecommendationCategory = 'artist' | 'album';
+
 export interface RecommendationRecord {
   id: string;
+  category?: RecommendationCategory;
   album: string;
   artist: string;
   year?: string;
@@ -768,6 +771,7 @@ export async function deletePhoto(item: PhotoRecord): Promise<void> {
 // CRUD — Recomendações / Bandas
 // ============================================================================
 export interface RecommendationInput {
+  category?: RecommendationCategory;
   album: string;
   artist: string;
   year?: string;
@@ -791,10 +795,21 @@ export interface RecommendationInput {
   published: boolean;
 }
 
+function sanitizeRecommendationCategory(
+  value?: string,
+): RecommendationCategory {
+  return value === 'album' ? 'album' : 'artist';
+}
+
 function buildRecommendationFields(input: RecommendationInput) {
+  const category = sanitizeRecommendationCategory(input.category);
   const artist = clampString(input.artist, FIELD_LIMITS.artist);
   if (!artist) throw new Error('Informe o nome da banda ou artista.');
-  const album = clampString(input.album, FIELD_LIMITS.album) || artist;
+  const rawAlbum = clampString(input.album, FIELD_LIMITS.album);
+  if (category === 'album' && !rawAlbum) {
+    throw new Error('Informe o nome do álbum.');
+  }
+  const album = rawAlbum || artist;
 
   const urlErr = validateImageUrl(input.coverUrl);
   if (urlErr) throw new Error(urlErr);
@@ -827,6 +842,7 @@ function buildRecommendationFields(input: RecommendationInput) {
   );
 
   return {
+    category,
     album,
     artist,
     year: clampString(input.year, FIELD_LIMITS.year),

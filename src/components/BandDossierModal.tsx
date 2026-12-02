@@ -16,10 +16,14 @@ import {
 } from './SketchPrimitives';
 import { DrawnVinylDisc } from './DrawnVinylDisc';
 import { GalleryArtworkImage } from './GalleryArtworkImage';
-import type { RecommendationRecord } from '../lib/portfolioData';
+import type {
+  RecommendationCategory,
+  RecommendationRecord,
+} from '../lib/portfolioData';
 
 export interface BandDossierSlot {
   id: string;
+  category?: RecommendationCategory;
   variant: SketchVariant;
   coverSrc?: string;
   width?: number;
@@ -121,11 +125,22 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
 
   const hasBothSections = discography.length > 0 && bandPhotos.length > 0;
 
+  const isAlbum = band.category === 'album';
+  const primaryTitle = isAlbum ? band.album || band.artist : band.artist;
+  const secondaryLine = isAlbum
+    ? [band.artist, band.year].filter(Boolean).join(' · ')
+    : [
+        band.album && band.album !== band.artist ? band.album : '',
+        band.year || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+
   return (
     <motion.div
       role="dialog"
       aria-modal="true"
-      aria-label="Ficha completa da banda"
+      aria-label={isAlbum ? 'Ficha do álbum' : 'Ficha completa do artista'}
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -159,14 +174,18 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
         >
           {/* Barra superior fixa */}
           <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
-            <span className="font-sketch text-xs tracking-wide text-[var(--page-ink-soft)] uppercase opacity-75">
-              ficha da banda
+            <span className="font-sketch text-xs tracking-wide text-[var(--page-ink-soft)] opacity-75">
+              {isAlbum ? 'ficha do álbum' : 'ficha do artista'}
             </span>
 
             <button
               type="button"
               onClick={onClose}
-              aria-label="Fechar detalhes da banda"
+              aria-label={
+                isAlbum
+                  ? 'Fechar detalhes do álbum'
+                  : 'Fechar detalhes do artista'
+              }
               className="group/close inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
             >
               <svg
@@ -231,9 +250,9 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
 
                 <div className="flex flex-col gap-3 sm:pl-4">
                   <div className="flex flex-col gap-1">
-                    {band.artist ? (
+                    {primaryTitle ? (
                       <h2 className="font-sketch text-2xl leading-tight text-[var(--page-ink)] sm:text-[28px]">
-                        {band.artist}
+                        {primaryTitle}
                       </h2>
                     ) : (
                       <div className="w-3/4">
@@ -241,15 +260,9 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                       </div>
                     )}
 
-                    {(band.album && band.album !== band.artist) || band.year ? (
+                    {secondaryLine ? (
                       <p className="text-sm text-[var(--page-ink-soft)]">
-                        {band.album && band.album !== band.artist
-                          ? band.album
-                          : ''}
-                        {band.album && band.album !== band.artist && band.year
-                          ? ' · '
-                          : ''}
-                        {band.year ?? ''}
+                        {secondaryLine}
                       </p>
                     ) : null}
                   </div>
