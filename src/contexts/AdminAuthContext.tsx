@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  ApiError,
   apiFetch,
   getAdminToken,
   onUnauthorizedSession,
@@ -19,30 +20,45 @@ export type AuthConfigMode = 'env' | 'database' | 'setup';
 interface AuthStatusResponse {
   configured: boolean;
   mode: AuthConfigMode;
-  usernameHint?: string;
   authenticated: boolean;
   username: string | null;
 }
 
 interface AuthSessionResponse {
+  mfaRequired?: false;
   token: string;
   username: string;
   expiresAt: number;
+  usedRecoveryCode?: boolean;
+  recoveryCodesRemaining?: number;
 }
+
+interface AuthMfaChallengeResponse {
+  mfaRequired: true;
+  challengeToken: string;
+  expiresAt: number;
+}
+
+type LoginResponse = AuthSessionResponse | AuthMfaChallengeResponse;
 
 interface AdminAuthContextValue {
   authReady: boolean;
   configured: boolean;
   authMode: AuthConfigMode;
-  usernameHint: string;
   username: string | null;
   isAdmin: boolean;
+  mfaRequired: boolean;
+  recoveryNotice: string | null;
   signingIn: boolean;
   authError: string | null;
   refreshAuthStatus: () => Promise<void>;
   setupInitialAdmin: (username: string, password: string) => Promise<void>;
   signIn: (username: string, password: string) => Promise<void>;
+  verifyTwoFactor: (code: string) => Promise<void>;
+  cancelMfaChallenge: () => void;
+  dismissRecoveryNotice: () => void;
   signOutUser: () => Promise<void>;
+  forceLocalSignOut: (message?: string) => void;
 }
 
 const AdminAuthContext = createContext<AdminAuthContextValue | null>(null);
@@ -51,8 +67,9 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [configured, setConfigured] = useState(true);
   const [authMode, setAuthMode] = useState<AuthConfigMode>('database');
-  const [usernameHint, setUsernameHint] = useState('admin');
   const [username, setUsername] = useState<string | null>(null);
+  const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -61,9 +78,6 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       const status = await apiFetch<AuthStatusResponse>('/api/auth/status');
       setConfigured(status.configured);
       setAuthMode(status.mode);
-      if (status.usernameHint) {
-        setUsernameHint(status.usernameHint);
-      }
       if (status.authenticated && status.username) {
         setUsername(status.username);
       } else {
@@ -83,6 +97,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     void refreshAuthStatus();
     return onUnauthorizedSession(() => {
       setUsername(null);
+      setMfaChallengeToken(null);
       setAuthError('Sua sessão expirou. Faça login novamente.');
     });
   }, [refreshAuthStatus]);
@@ -98,7 +113,6 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
         });
         setAdminToken(res.token);
         setUsername(res.username);
-        setUsernameHint(res.username);
         setConfigured(true);
         setAuthMode('database');
       } catch (error) {
@@ -117,13 +131,19 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const signIn = useCallback(async (rawUsername: string, password: string) => {
     setSigningIn(true);
     setAuthError(null);
+    setRecoveryNotice(null);
     try {
-      const res = await apiFetch<AuthSessionResponse>('/api/auth/login', {
+      const res = await apiFetch<LoginResponse>('/api/auth/login', {
         method: 'POST',
         body: { username: rawUsername, password },
       });
-      setAdminToken(res.token);
-      setUsername(res.username);
+      if ('mfaRequired' in res && res.mfaRequired) {
+        setMfaChallengeToken(res.challengeToken);
+      } else {
+        setMfaChallengeToken(null);
+        setAdminToken(res.token);
+        setUsername(res.username);
+      }
     } catch (error) {
       setAuthError(
         error instanceof Error
@@ -135,8 +155,64 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const verifyTwoFactor = useCallback(
+    async (code: string) => {
+      if (!mfaChallengeToken) {
+        setAuthError('Sessão de verificação expirada. Entre com sua senha novamente.');
+        return;
+      }
+      setSigningIn(true);
+      setAuthError(null);
+      try {
+        const res = await apiFetch<AuthSessionResponse>('/api/auth/verify-2fa', {
+          method: 'POST',
+          body: { challengeToken: mfaChallengeToken, code },
+        });
+        setMfaChallengeToken(null);
+        setAdminToken(res.token);
+        setUsername(res.username);
+        if (res.usedRecoveryCode) {
+          const left = res.recoveryCodesRemaining ?? 0;
+          setRecoveryNotice(
+            left > 0
+              ? `Você entrou usando um código de recuperação. Restam ${left} códigos de uso único.`
+              : 'Você usou seu último código de recuperação. Reconfigure o 2FA na aba segurança assim que puder.',
+          );
+        }
+      } catch (error) {
+        const expired =
+          error instanceof ApiError &&
+          error.data &&
+          typeof error.data === 'object' &&
+          Boolean((error.data as { expired?: unknown }).expired);
+        if (expired) {
+          setMfaChallengeToken(null);
+        }
+        setAuthError(
+          error instanceof Error
+            ? error.message
+            : 'Não foi possível validar o código agora.',
+        );
+      } finally {
+        setSigningIn(false);
+      }
+    },
+    [mfaChallengeToken],
+  );
+
+  const cancelMfaChallenge = useCallback(() => {
+    setMfaChallengeToken(null);
+    setAuthError(null);
+  }, []);
+
+  const dismissRecoveryNotice = useCallback(() => {
+    setRecoveryNotice(null);
+  }, []);
+
   const signOutUser = useCallback(async () => {
     setAuthError(null);
+    setRecoveryNotice(null);
+    setMfaChallengeToken(null);
     const current = getAdminToken();
     try {
       if (current) {
@@ -150,33 +226,51 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const forceLocalSignOut = useCallback((message?: string) => {
+    setAdminToken(null);
+    setUsername(null);
+    setMfaChallengeToken(null);
+    setRecoveryNotice(null);
+    setAuthError(message ?? null);
+  }, []);
+
   const value = useMemo<AdminAuthContextValue>(
     () => ({
       authReady,
       configured,
       authMode,
-      usernameHint,
       username,
       isAdmin: Boolean(username),
+      mfaRequired: Boolean(mfaChallengeToken),
+      recoveryNotice,
       signingIn,
       authError,
       refreshAuthStatus,
       setupInitialAdmin,
       signIn,
+      verifyTwoFactor,
+      cancelMfaChallenge,
+      dismissRecoveryNotice,
       signOutUser,
+      forceLocalSignOut,
     }),
     [
       authReady,
       configured,
       authMode,
-      usernameHint,
       username,
+      mfaChallengeToken,
+      recoveryNotice,
       signingIn,
       authError,
       refreshAuthStatus,
       setupInitialAdmin,
       signIn,
+      verifyTwoFactor,
+      cancelMfaChallenge,
+      dismissRecoveryNotice,
       signOutUser,
+      forceLocalSignOut,
     ],
   );
 

@@ -21,6 +21,7 @@ import {
   Music2,
   Pencil,
   Plus,
+  ShieldCheck,
   Star,
   Trash2,
   Upload,
@@ -65,6 +66,7 @@ import {
 } from '../components/SketchPrimitives';
 import { LinksListEditor, MediaPhotosEditor } from '../components/AdminMusicEditors';
 import { ListeningSettingsPanel } from '../components/ListeningSettingsPanel';
+import { AdminSecurityPanel } from '../components/AdminSecurityPanel';
 import {
   AdminArtistWizard,
   ARTIST_WIZARD_STEPS,
@@ -135,32 +137,34 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     authReady,
     configured,
     authMode,
-    usernameHint,
     username,
     isAdmin,
+    mfaRequired,
+    recoveryNotice,
     signingIn,
     authError,
     setupInitialAdmin,
     signIn,
+    verifyTwoFactor,
+    cancelMfaChallenge,
+    dismissRecoveryNotice,
     signOutUser,
+    forceLocalSignOut,
   } = useAdminAuth();
 
-  const [loginUsername, setLoginUsername] = useState('admin');
+  const [loginUsername, setLoginUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [useRecoveryMode, setUseRecoveryMode] = useState(false);
   const [localAuthError, setLocalAuthError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (usernameHint) {
-      setLoginUsername((prev) => (prev === 'admin' ? usernameHint : prev));
-    }
-  }, [usernameHint]);
 
   const [activeTab, setActiveTab] =
     useState<PortfolioCollectionName>('artworks');
   const [recSubTab, setRecSubTab] =
     useState<RecommendationCategory>('artist');
   const [showListeningConfig, setShowListeningConfig] = useState(false);
+  const [showSecurityPanel, setShowSecurityPanel] = useState(false);
 
   const [artworks, setArtworks] = useState<ArtworkRecord[]>([]);
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
@@ -781,15 +785,35 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     );
   }
 
-  // 2) Visitante não autenticado — Setup inicial único ou Login com usuário e senha
+  // 2) Visitante não autenticado — Setup inicial único, Login ou Etapa 2 (2FA)
   if (!isAdmin) {
     const isFirstRunSetup = !configured && authMode === 'setup';
     const combinedAuthError = localAuthError || authError;
 
+    const handleMfaFormSubmit = async (event: FormEvent) => {
+      event.preventDefault();
+      setLocalAuthError(null);
+      const trimmedCode = mfaCode.trim();
+      if (!trimmedCode) {
+        setLocalAuthError(
+          useRecoveryMode
+            ? 'Informe um dos seus códigos de recuperação.'
+            : 'Digite os 6 dígitos do aplicativo autenticador.',
+        );
+        return;
+      }
+      await verifyTwoFactor(trimmedCode);
+      setMfaCode('');
+    };
+
     const handleAuthFormSubmit = async (event: FormEvent) => {
       event.preventDefault();
       setLocalAuthError(null);
-      const trimmedUser = loginUsername.trim() || 'admin';
+      const trimmedUser = loginUsername.trim();
+      if (!trimmedUser) {
+        setLocalAuthError('Informe seu usuário ou e-mail de administrador.');
+        return;
+      }
       if (!loginPassword) {
         setLocalAuthError('Informe sua senha de administrador.');
         return;
@@ -814,9 +838,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     return (
       <section
         aria-label={
-          isFirstRunSetup
-            ? 'Configuração inicial do administrador'
-            : 'Login do administrador'
+          mfaRequired
+            ? 'Verificação em dois fatores'
+            : isFirstRunSetup
+              ? 'Configuração inicial do administrador'
+              : 'Login do administrador'
         }
         className="flex min-h-[64dvh] w-full items-center justify-center px-2"
       >
@@ -830,88 +856,169 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           >
             <div className="flex flex-col gap-1.5">
               <h1 className="font-sketch text-2xl text-[var(--page-ink)]">
-                {isFirstRunSetup ? 'criar acesso do estúdio' : 'estúdio / admin'}
+                {mfaRequired
+                  ? 'verificação em 2 etapas'
+                  : isFirstRunSetup
+                    ? 'criar acesso do estúdio'
+                    : 'estúdio / admin'}
               </h1>
               <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-                {isFirstRunSetup
-                  ? 'Primeiro acesso: defina um usuário e uma senha forte para proteger o painel do portfólio.'
-                  : 'Acesso exclusivo do artista para subir e organizar artes, fotos e recomendações.'}
+                {mfaRequired
+                  ? useRecoveryMode
+                    ? 'Digite um dos seus códigos de recuperação de uso único (formato XXXX-XXXX).'
+                    : 'Abra seu aplicativo autenticador e digite o código atual de 6 dígitos.'
+                  : isFirstRunSetup
+                    ? 'Primeiro acesso: defina um usuário e uma senha forte para proteger o painel do portfólio.'
+                    : 'Acesso exclusivo do artista para subir e organizar artes, fotos e recomendações.'}
               </p>
             </div>
 
             <SketchDivider orientation="horizontal" variant="b" dashed />
 
-            <form
-              onSubmit={handleAuthFormSubmit}
-              className="flex w-full flex-col gap-3.5 text-left"
-            >
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-[var(--page-ink-soft)]">
-                  Usuário
-                </span>
-                <input
-                  type="text"
-                  autoComplete="username"
-                  value={loginUsername}
-                  onChange={(e) => setLoginUsername(e.target.value)}
-                  maxLength={64}
-                  placeholder="admin"
-                  className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                />
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="text-xs font-medium text-[var(--page-ink-soft)]">
-                  {isFirstRunSetup ? 'Senha (mín. 8 caracteres)' : 'Senha'}
-                </span>
-                <input
-                  type="password"
-                  autoComplete={
-                    isFirstRunSetup ? 'new-password' : 'current-password'
-                  }
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  maxLength={128}
-                  required
-                  className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                />
-              </label>
-
-              {isFirstRunSetup && (
+            {mfaRequired ? (
+              <form
+                onSubmit={handleMfaFormSubmit}
+                className="flex w-full flex-col gap-3.5 text-left"
+              >
                 <label className="flex flex-col gap-1">
                   <span className="text-xs font-medium text-[var(--page-ink-soft)]">
-                    Confirmar senha
+                    {useRecoveryMode ? 'Código de recuperação' : 'Código de 6 dígitos'}
+                  </span>
+                  <input
+                    type="text"
+                    inputMode={useRecoveryMode ? 'text' : 'numeric'}
+                    autoComplete="one-time-code"
+                    autoFocus
+                    value={mfaCode}
+                    onChange={(e) =>
+                      setMfaCode(
+                        useRecoveryMode
+                          ? e.target.value.toUpperCase().slice(0, 12)
+                          : e.target.value.replace(/[^\d\s]/g, '').slice(0, 7),
+                      )
+                    }
+                    placeholder={useRecoveryMode ? 'XXXX-XXXX' : '000 000'}
+                    required
+                    className="min-h-[46px] w-full border border-[var(--page-ink)]/45 bg-[var(--page-surface)] px-3 py-2 text-center font-mono text-lg tracking-widest text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                  />
+                </label>
+
+                {combinedAuthError && (
+                  <p role="alert" className="text-xs text-[var(--page-accent)]">
+                    {combinedAuthError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 border-2 border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 px-5 py-2.5 text-lg text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                >
+                  {signingIn ? 'validando...' : 'confirmar e entrar'}
+                </button>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryMode((prev) => !prev);
+                      setMfaCode('');
+                      setLocalAuthError(null);
+                    }}
+                    className="cursor-pointer text-[var(--page-ink-soft)] underline-offset-4 hover:text-[var(--page-ink)] hover:underline"
+                  >
+                    {useRecoveryMode
+                      ? 'Usar código do aplicativo'
+                      : 'Usar código de recuperação'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMfaCode('');
+                      setUseRecoveryMode(false);
+                      setLocalAuthError(null);
+                      cancelMfaChallenge();
+                    }}
+                    className="cursor-pointer text-[var(--page-ink-soft)] underline-offset-4 hover:text-[var(--page-ink)] hover:underline"
+                  >
+                    Voltar ao login
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form
+                onSubmit={handleAuthFormSubmit}
+                className="flex w-full flex-col gap-3.5 text-left"
+              >
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                    Usuário ou e-mail
+                  </span>
+                  <input
+                    type="text"
+                    autoComplete="username"
+                    value={loginUsername}
+                    onChange={(e) => setLoginUsername(e.target.value)}
+                    maxLength={64}
+                    placeholder="seu@email.com"
+                    required
+                    className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                    {isFirstRunSetup ? 'Senha (mín. 8 caracteres)' : 'Senha'}
                   </span>
                   <input
                     type="password"
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete={
+                      isFirstRunSetup ? 'new-password' : 'current-password'
+                    }
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
                     maxLength={128}
                     required
                     className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                   />
                 </label>
-              )}
 
-              {combinedAuthError && (
-                <p role="alert" className="text-xs text-[var(--page-accent)]">
-                  {combinedAuthError}
-                </p>
-              )}
+                {isFirstRunSetup && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                      Confirmar senha
+                    </span>
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      maxLength={128}
+                      required
+                      className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    />
+                  </label>
+                )}
 
-              <button
-                type="submit"
-                disabled={signingIn}
-                className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 border-2 border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 px-5 py-2.5 text-lg text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-              >
-                {signingIn
-                  ? 'verificando...'
-                  : isFirstRunSetup
-                    ? 'definir senha e entrar'
-                    : 'entrar no estúdio'}
-              </button>
-            </form>
+                {combinedAuthError && (
+                  <p role="alert" className="text-xs text-[var(--page-accent)]">
+                    {combinedAuthError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={signingIn}
+                  className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 border-2 border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 px-5 py-2.5 text-lg text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                >
+                  {signingIn
+                    ? 'verificando...'
+                    : isFirstRunSetup
+                      ? 'definir senha e entrar'
+                      : 'entrar no estúdio'}
+                </button>
+              </form>
+            )}
 
             <button
               type="button"
@@ -968,6 +1075,19 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-end">
+          <button
+            type="button"
+            onClick={() => setShowSecurityPanel((prev) => !prev)}
+            aria-expanded={showSecurityPanel}
+            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              showSecurityPanel
+                ? 'border-[var(--page-ink)] bg-[var(--page-hover-tint)] text-[var(--page-ink)]'
+                : 'border-[var(--page-ink)]/35 text-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Segurança</span>
+          </button>
           <button
             type="button"
             disabled={exportingBackup}
@@ -1037,6 +1157,46 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           </button>
         </div>
       </header>
+
+      {/* Aviso discreto caso o acesso tenha sido feito via código de recuperação 2FA */}
+      {recoveryNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] px-3.5 py-2.5 text-xs text-[var(--page-ink)]"
+        >
+          <span>{recoveryNotice}</span>
+          <button
+            type="button"
+            onClick={dismissRecoveryNotice}
+            aria-label="Dispensar aviso"
+            className="shrink-0 cursor-pointer text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Seção discreta de Segurança (2FA, Sessões Ativas e Histórico) */}
+      <AnimatePresence>
+        {showSecurityPanel && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+          >
+            <AdminSecurityPanel
+              onClose={() => setShowSecurityPanel(false)}
+              onAllSessionsRevoked={() => {
+                setShowSecurityPanel(false);
+                forceLocalSignOut(
+                  'Todas as sessões foram encerradas. Faça login novamente.',
+                );
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 3 Abas Principais centralizadas */}
       <div

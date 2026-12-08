@@ -48,10 +48,12 @@ export function notifyTopicChanged(topic: CollectionTopic): void {
 
 export class ApiError extends Error {
   readonly status: number;
-  constructor(message: string, status: number) {
+  readonly data: unknown;
+  constructor(message: string, status: number, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.data = data;
   }
 }
 
@@ -102,7 +104,7 @@ export async function apiFetch<T>(
       typeof (payload as { error?: unknown }).error === 'string'
         ? (payload as { error: string }).error
         : `Erro na requisição (${response.status}).`;
-    throw new ApiError(serverMsg, response.status);
+    throw new ApiError(serverMsg, response.status, payload);
   }
 
   return payload as T;

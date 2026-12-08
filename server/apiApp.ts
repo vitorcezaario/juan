@@ -3,12 +3,28 @@ import {
   checkAuthRateLimit,
   claimInitialAdminPassword,
   clearAuthRateLimit,
+  confirmMfaSetup,
   createAdminSession,
+  createMfaChallenge,
+  disableMfaWithCode,
   extractBearerToken,
   getAuthStatus,
+  getMfaStatus,
+  isMfaEnabled,
+  listAdminSessions,
+  listSecurityEvents,
+  recordAuthFailure,
+  recordSecurityEvent,
   requireAdminAuth,
+  revokeAllSessions,
+  revokeOtherSessions,
+  revokeSessionById,
   revokeSessionToken,
+  startMfaSetup,
+  summarizeDeviceFromRequest,
   verifyAdminCredentials,
+  verifyCurrentAdminPassword,
+  verifyMfaChallengeAndCode,
   verifySessionToken,
   type AuthenticatedRequest,
 } from './auth.ts';
@@ -255,6 +271,56 @@ function sendServerError(
 export function createApiRouter(): Router {
   const router = express.Router();
 
+  // Cabeçalhos de segurança em todas as respostas da API (inclui Serverless na Vercel)
+  router.use((_req, res, next) => {
+    res.setHeader(
+      'Strict-Transport-Security',
+      'max-age=63072000; includeSubDomains; preload',
+    );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+    );
+    next();
+  });
+
+  // Trava Same-Origin para requisições mutáveis enviadas por navegadores
+  const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+  router.use((req, res, next) => {
+    if (!MUTATING_METHODS.has(req.method.toUpperCase())) {
+      next();
+      return;
+    }
+    const originHeader = req.headers.origin;
+    if (!originHeader || typeof originHeader !== 'string') {
+      next();
+      return;
+    }
+    try {
+      const originHost = new URL(originHeader).host.toLowerCase();
+      const allowedHosts = new Set<string>();
+      const rawHost = req.headers.host;
+      if (typeof rawHost === 'string' && rawHost.trim()) {
+        allowedHosts.add(rawHost.trim().toLowerCase());
+      }
+      const rawForwardedHost = req.headers['x-forwarded-host'];
+      if (typeof rawForwardedHost === 'string' && rawForwardedHost.trim()) {
+        const firstForwarded = rawForwardedHost.split(',')[0]?.trim().toLowerCase();
+        if (firstForwarded) allowedHosts.add(firstForwarded);
+      }
+      if (allowedHosts.size > 0 && !allowedHosts.has(originHost)) {
+        res.status(403).json({ error: 'Origem da requisição não autorizada.' });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'Cabeçalho Origin inválido.' });
+      return;
+    }
+    next();
+  });
+
   router.use(express.json({ limit: '2mb' }));
   router.use((req, _res, next) => {
     if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
@@ -320,7 +386,7 @@ export function createApiRouter(): Router {
   });
 
   // ===========================================================================
-  // Autenticação administrativa (scrypt + sessões Bearer no SQL)
+  // Autenticação administrativa (scrypt + 2FA TOTP + sessões Bearer no SQL)
   // ===========================================================================
   router.get('/auth/status', async (req, res) => {
     try {
@@ -331,7 +397,6 @@ export function createApiRouter(): Router {
       res.json({
         configured: status.configured,
         mode: status.mode,
-        usernameHint: status.usernameHint,
         authenticated: Boolean(session),
         username: session?.username ?? null,
       });
@@ -347,7 +412,7 @@ export function createApiRouter(): Router {
 
   router.post('/auth/setup', async (req, res) => {
     try {
-      const limit = checkAuthRateLimit(req);
+      const limit = await checkAuthRateLimit(req);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSeconds));
         res.status(429).json({
@@ -362,12 +427,18 @@ export function createApiRouter(): Router {
 
       const result = await claimInitialAdminPassword(username, password);
       if (!result.ok) {
+        await recordAuthFailure(req);
         res.status(result.status).json({ error: result.error });
         return;
       }
 
-      clearAuthRateLimit(req);
-      const session = await createAdminSession(result.username);
+      await clearAuthRateLimit(req);
+      const session = await createAdminSession(result.username, req);
+      await recordSecurityEvent(
+        'login_success',
+        summarizeDeviceFromRequest(req),
+        'Configuração inicial da conta admin',
+      );
       res.setHeader('Cache-Control', 'no-store');
       res.status(201).json({
         token: session.token,
@@ -386,7 +457,7 @@ export function createApiRouter(): Router {
 
   router.post('/auth/login', async (req, res) => {
     try {
-      const limit = checkAuthRateLimit(req);
+      const limit = await checkAuthRateLimit(req);
       if (!limit.allowed) {
         res.setHeader('Retry-After', String(limit.retryAfterSeconds));
         res.status(429).json({
@@ -398,17 +469,34 @@ export function createApiRouter(): Router {
       const body = (req.body ?? {}) as Record<string, unknown>;
       const username = typeof body.username === 'string' ? body.username : undefined;
       const password = typeof body.password === 'string' ? body.password : '';
+      const device = summarizeDeviceFromRequest(req);
 
       const verified = await verifyAdminCredentials(username, password);
       if (!verified.ok) {
+        await recordAuthFailure(req);
+        await recordSecurityEvent('login_failed', device, 'Usuário ou senha inválidos');
         res.status(401).json({ error: verified.error });
         return;
       }
 
-      clearAuthRateLimit(req);
-      const session = await createAdminSession(verified.username);
+      const mfaEnabled = await isMfaEnabled();
+      if (mfaEnabled) {
+        const challenge = await createMfaChallenge(verified.username);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          mfaRequired: true,
+          challengeToken: challenge.challengeToken,
+          expiresAt: challenge.expiresAt,
+        });
+        return;
+      }
+
+      await clearAuthRateLimit(req);
+      const session = await createAdminSession(verified.username, req);
+      await recordSecurityEvent('login_success', device, 'Login com usuário e senha');
       res.setHeader('Cache-Control', 'no-store');
       res.json({
+        mfaRequired: false,
         token: session.token,
         username: session.username,
         expiresAt: session.expiresAt,
@@ -423,10 +511,74 @@ export function createApiRouter(): Router {
     }
   });
 
+  router.post('/auth/verify-2fa', async (req, res) => {
+    try {
+      const limit = await checkAuthRateLimit(req);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const challengeToken =
+        typeof body.challengeToken === 'string' ? body.challengeToken.trim() : '';
+      const code = typeof body.code === 'string' ? body.code.trim() : '';
+      const device = summarizeDeviceFromRequest(req);
+
+      const verified = await verifyMfaChallengeAndCode(challengeToken, code);
+      if (!verified.ok) {
+        await recordAuthFailure(req);
+        await recordSecurityEvent('mfa_failed', device, 'Código 2FA incorreto');
+        res.status(401).json({
+          error: verified.error,
+          expired: Boolean(verified.expired),
+        });
+        return;
+      }
+
+      await clearAuthRateLimit(req);
+      const session = await createAdminSession(verified.username, req);
+      await recordSecurityEvent(
+        verified.usedRecoveryCode ? 'mfa_recovery_used' : 'login_success',
+        device,
+        verified.usedRecoveryCode
+          ? `Login via código de recuperação (${verified.recoveryCodesRemaining ?? 0} restantes)`
+          : 'Login confirmado com 2FA',
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        token: session.token,
+        username: session.username,
+        expiresAt: session.expiresAt,
+        usedRecoveryCode: verified.usedRecoveryCode,
+        recoveryCodesRemaining: verified.recoveryCodesRemaining,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/auth/verify-2fa',
+        'Erro ao validar código de verificação.',
+        error,
+      );
+    }
+  });
+
   router.post('/auth/logout', async (req, res) => {
     try {
       const token = extractBearerToken(req);
+      const existing = await verifySessionToken(token);
       await revokeSessionToken(token);
+      if (existing) {
+        await recordSecurityEvent(
+          'logout',
+          summarizeDeviceFromRequest(req),
+          'Sessão encerrada manualmente',
+        );
+      }
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true });
     } catch (error) {
@@ -855,6 +1007,11 @@ export function createApiRouter(): Router {
       }
       const db = await getDb();
       await db.execute('DELETE FROM artworks WHERE id = $1', [id]);
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Arte removida (${id})`,
+      );
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Erro ao excluir arte.' });
@@ -1028,6 +1185,11 @@ export function createApiRouter(): Router {
       }
       const db = await getDb();
       await db.execute('DELETE FROM photos WHERE id = $1', [id]);
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Foto removida (${id})`,
+      );
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Erro ao excluir foto.' });
@@ -1254,6 +1416,11 @@ export function createApiRouter(): Router {
       }
       const db = await getDb();
       await db.execute('DELETE FROM recommendations WHERE id = $1', [id]);
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Recomendação removida (${id})`,
+      );
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Erro ao excluir recomendação.' });
@@ -1261,9 +1428,235 @@ export function createApiRouter(): Router {
   });
 
   // ===========================================================================
+  // Painel de Segurança Administrativo (2FA TOTP, Sessões Ativas e Histórico)
+  // ===========================================================================
+  router.get(
+    '/admin/security',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const token = extractBearerToken(req);
+        const [mfa, sessions, events] = await Promise.all([
+          getMfaStatus(),
+          listAdminSessions(token),
+          listSecurityEvents(40),
+        ]);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          mfa,
+          sessions,
+          events,
+          maxSessions: 5,
+        });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/security',
+          'Erro ao carregar informações de segurança.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.delete(
+    '/admin/sessions/:sessionId',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const sessionId = req.params.sessionId;
+        const removed = await revokeSessionById(sessionId);
+        if (!removed) {
+          res.status(404).json({ error: 'Sessão não encontrada.' });
+          return;
+        }
+        await recordSecurityEvent(
+          'sessions_revoked',
+          summarizeDeviceFromRequest(req),
+          '1 sessão encerrada remotamente',
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/sessions/delete',
+          'Erro ao encerrar sessão selecionada.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/sessions/revoke-others',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const token = extractBearerToken(req);
+        const revokedCount = await revokeOtherSessions(token);
+        await recordSecurityEvent(
+          'sessions_revoked',
+          summarizeDeviceFromRequest(req),
+          revokedCount === 0
+            ? 'Nenhuma outra sessão ativa para encerrar'
+            : `${revokedCount} ${revokedCount === 1 ? 'outra sessão encerrada' : 'outras sessões encerradas'}`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, revokedCount });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/sessions/revoke-others',
+          'Erro ao encerrar outras sessões.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/sessions/revoke-all',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const revokedCount = await revokeAllSessions();
+        await recordSecurityEvent(
+          'sessions_revoked',
+          summarizeDeviceFromRequest(req),
+          `Todas as sessões encerradas (${revokedCount})`,
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true, revokedCount });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/sessions/revoke-all',
+          'Erro ao encerrar todas as sessões.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/2fa/setup',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const currentPassword =
+          typeof body.currentPassword === 'string' ? body.currentPassword : '';
+        const passwordOk = await verifyCurrentAdminPassword(currentPassword);
+        if (!passwordOk) {
+          res.status(403).json({
+            error: 'Senha atual incorreta. Confirme sua senha para configurar o 2FA.',
+          });
+          return;
+        }
+
+        const status = await getMfaStatus();
+        if (status.enabled) {
+          res.status(409).json({
+            error: 'O 2FA já está ativo nesta conta. Desative antes de reconfigurar.',
+          });
+          return;
+        }
+
+        const accountName = req.adminUser?.username || 'admin';
+        const setup = await startMfaSetup(accountName);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(setup);
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/2fa/setup',
+          'Erro ao iniciar configuração de 2FA.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/2fa/confirm',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
+        const result = await confirmMfaSetup(code);
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+        await recordSecurityEvent(
+          'mfa_enabled',
+          summarizeDeviceFromRequest(req),
+          'Autenticação em 2 fatores (TOTP) ativada',
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: true,
+          recoveryCodes: result.recoveryCodes,
+        });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/2fa/confirm',
+          'Erro ao confirmar ativação do 2FA.',
+          error,
+        );
+      }
+    },
+  );
+
+  router.post(
+    '/admin/2fa/disable',
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const currentPassword =
+          typeof body.currentPassword === 'string' ? body.currentPassword : '';
+        const code = typeof body.code === 'string' ? body.code.trim() : '';
+
+        const passwordOk = await verifyCurrentAdminPassword(currentPassword);
+        if (!passwordOk) {
+          res.status(403).json({
+            error: 'Senha atual incorreta.',
+          });
+          return;
+        }
+
+        const result = await disableMfaWithCode(code);
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+
+        await recordSecurityEvent(
+          'mfa_disabled',
+          summarizeDeviceFromRequest(req),
+          'Autenticação em 2 fatores desativada',
+        );
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({ ok: true });
+      } catch (error) {
+        sendServerError(
+          res,
+          'api/admin/2fa/disable',
+          'Erro ao desativar 2FA.',
+          error,
+        );
+      }
+    },
+  );
+
+  // ===========================================================================
   // Exportação JSON segura para backup administrativo (sem credenciais/sessões)
   // ===========================================================================
-  router.get('/admin/export', requireAdminAuth, async (_req, res) => {
+  router.get('/admin/export', requireAdminAuth, async (req, res) => {
     try {
       const db = await getDb();
       const [artworkRows, photoRows, recRows, listeningRow] = await Promise.all([
@@ -1285,6 +1678,12 @@ export function createApiRouter(): Router {
       const artworks = artworkRows.map(mapArtworkRow);
       const photos = photoRows.map(mapPhotoRow);
       const recommendations = recRows.map(mapRecommendationRow);
+
+      await recordSecurityEvent(
+        'backup_exported',
+        summarizeDeviceFromRequest(req),
+        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec.)`,
+      );
 
       res.setHeader('Cache-Control', 'no-store');
       res.json({

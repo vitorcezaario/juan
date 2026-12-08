@@ -64,17 +64,45 @@ export function sanitizeVariant(value: unknown): 'a' | 'b' | 'c' | 'd' {
   return 'a';
 }
 
+const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+
+function isSafeHttpsUrl(trimmed: string): boolean {
+  if (CONTROL_CHAR_PATTERN.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    if (!parsed.hostname) return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function validateImageUrl(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   if (
     !trimmed ||
     trimmed.length > SERVER_LIMITS.imageUrl ||
+    CONTROL_CHAR_PATTERN.test(trimmed) ||
     !IMAGE_URL_PATTERN.test(trimmed)
   ) {
     return null;
   }
-  return trimmed;
+  if (trimmed.startsWith('https://')) {
+    return isSafeHttpsUrl(trimmed) ? trimmed : null;
+  }
+  if (trimmed.startsWith('media://')) {
+    const mediaId = trimmed.slice('media://'.length);
+    return isValidId(mediaId) ? trimmed : null;
+  }
+  if (trimmed.startsWith('/')) {
+    // Bloqueia protocol-relative (//evil.com) e path traversal (..)
+    if (trimmed.startsWith('//') || trimmed.includes('..')) return null;
+    return trimmed;
+  }
+  return null;
 }
 
 export function validateOptionalHttpsUrl(value: unknown): string | null {
@@ -84,7 +112,8 @@ export function validateOptionalHttpsUrl(value: unknown): string | null {
   if (!trimmed) return '';
   if (
     trimmed.length > SERVER_LIMITS.listenUrl ||
-    !OPTIONAL_HTTPS_PATTERN.test(trimmed)
+    !OPTIONAL_HTTPS_PATTERN.test(trimmed) ||
+    !isSafeHttpsUrl(trimmed)
   ) {
     return null;
   }
@@ -165,6 +194,49 @@ export function sanitizeDiscographyList(raw: unknown): SanitizedDiscItem[] {
   return out;
 }
 
+function hasValidImageMagicBytes(mimeType: string, dataUrl: string): boolean {
+  const commaIdx = dataUrl.indexOf(',');
+  if (commaIdx < 0) return false;
+  const base64Prefix = dataUrl.slice(commaIdx + 1, commaIdx + 1 + 32);
+  if (!base64Prefix) return false;
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(base64Prefix, 'base64');
+  } catch {
+    return false;
+  }
+
+  if (mimeType === 'image/png') {
+    return (
+      bytes.length >= 8 &&
+      bytes[0] === 0x89 &&
+      bytes[1] === 0x50 &&
+      bytes[2] === 0x4e &&
+      bytes[3] === 0x47 &&
+      bytes[4] === 0x0d &&
+      bytes[5] === 0x0a &&
+      bytes[6] === 0x1a &&
+      bytes[7] === 0x0a
+    );
+  }
+  if (mimeType === 'image/jpeg') {
+    return (
+      bytes.length >= 3 &&
+      bytes[0] === 0xff &&
+      bytes[1] === 0xd8 &&
+      bytes[2] === 0xff
+    );
+  }
+  if (mimeType === 'image/webp') {
+    return (
+      bytes.length >= 12 &&
+      bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  return false;
+}
+
 export function validateMediaUploadPayload(body: unknown):
   | {
       ok: true;
@@ -195,6 +267,12 @@ export function validateMediaUploadPayload(body: unknown):
   }
   if (!dataUrl.startsWith(`data:${mimeType};base64,`)) {
     return { ok: false, error: 'Tipo de imagem incompatível com os dados enviados.' };
+  }
+  if (!hasValidImageMagicBytes(mimeType, dataUrl)) {
+    return {
+      ok: false,
+      error: 'O conteúdo binário do arquivo não corresponde a uma imagem válida.',
+    };
   }
 
   return {

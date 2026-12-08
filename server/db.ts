@@ -39,9 +39,45 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL,
     expires_at BIGINT NOT NULL,
-    created_at BIGINT NOT NULL
+    created_at BIGINT NOT NULL,
+    session_id TEXT NOT NULL DEFAULT '',
+    device_label TEXT NOT NULL DEFAULT '',
+    last_seen_at BIGINT NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS idx_fr0ggy_admin_sessions_expires ON fr0ggy_admin_sessions (expires_at)`,
+  `CREATE TABLE IF NOT EXISTS fr0ggy_admin_mfa (
+    id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 0,
+    secret_enc TEXT NOT NULL DEFAULT '',
+    pending_secret_enc TEXT NOT NULL DEFAULT '',
+    pending_created_at BIGINT NOT NULL DEFAULT 0,
+    recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
+    last_used_step BIGINT NOT NULL DEFAULT 0,
+    enabled_at BIGINT NOT NULL DEFAULT 0,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS fr0ggy_mfa_challenges (
+    token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fr0ggy_mfa_challenges_expires ON fr0ggy_mfa_challenges (expires_at)`,
+  `CREATE TABLE IF NOT EXISTS fr0ggy_auth_rate_limits (
+    ip_hash TEXT PRIMARY KEY,
+    attempts_json TEXT NOT NULL DEFAULT '[]',
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fr0ggy_auth_rate_limits_updated ON fr0ggy_auth_rate_limits (updated_at)`,
+  `CREATE TABLE IF NOT EXISTS fr0ggy_security_events (
+    id TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    device_label TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_fr0ggy_security_events_created ON fr0ggy_security_events (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS artworks (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '',
@@ -117,6 +153,27 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     listenbrainz_username TEXT NOT NULL DEFAULT '',
     updated_at BIGINT NOT NULL
   )`,
+];
+
+const PG_SAFE_MIGRATIONS: readonly string[] = [
+  `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS device_label TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS last_seen_at BIGINT NOT NULL DEFAULT 0`,
+];
+
+const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
+  {
+    name: 'session_id',
+    ddl: `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN session_id TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'device_label',
+    ddl: `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN device_label TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'last_seen_at',
+    ddl: `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN last_seen_at BIGINT NOT NULL DEFAULT 0`,
+  },
 ];
 
 function convertPgParamsToSqlite(
@@ -351,7 +408,7 @@ export function getDb(): Promise<SqlDatabase> {
       const databaseUrl = resolveDatabaseUrl();
       let adapter: SqlDatabase;
 
-      const combinedDdl = SCHEMA_STATEMENTS.join(';\n');
+      const combinedPgDdl = [...SCHEMA_STATEMENTS, ...PG_SAFE_MIGRATIONS].join(';\n');
 
       if (databaseUrl) {
         const pgConfig = normalizePostgresConnection(databaseUrl);
@@ -369,7 +426,7 @@ export function getDb(): Promise<SqlDatabase> {
 
         try {
           // 1 único roundtrip usando protocolo simples (sem array de parâmetros)
-          await pool.query(combinedDdl);
+          await pool.query(combinedPgDdl);
         } catch (err) {
           const reason = err instanceof Error ? err.message : 'erro desconhecido';
           console.error('[db] Falha ao inicializar banco SQL:', reason);
@@ -383,6 +440,15 @@ export function getDb(): Promise<SqlDatabase> {
         try {
           for (const ddl of SCHEMA_STATEMENTS) {
             await adapter.execute(ddl);
+          }
+          const existingCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(fr0ggy_admin_sessions)',
+          );
+          const colNames = new Set(existingCols.map((c) => String(c.name)));
+          for (const col of SQLITE_SESSION_COLUMNS) {
+            if (!colNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
           }
         } catch (err) {
           const reason = err instanceof Error ? err.message : 'erro desconhecido';
