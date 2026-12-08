@@ -1,4 +1,4 @@
-import express, { type Express, type Router } from 'express';
+import express, { type Express, type Response, type Router } from 'express';
 import {
   checkAuthRateLimit,
   claimInitialAdminPassword,
@@ -12,7 +12,7 @@ import {
   verifySessionToken,
   type AuthenticatedRequest,
 } from './auth.ts';
-import { getDb } from './db.ts';
+import { DatabaseConfigError, getDb } from './db.ts';
 import { fetchLatestListenBrainzTrack } from './listenbrainz.ts';
 import {
   clampDimension,
@@ -234,10 +234,38 @@ function parseRecommendationBody(body: unknown) {
   };
 }
 
+function sendServerError(
+  res: Response,
+  tag: string,
+  fallbackMessage: string,
+  error: unknown,
+): void {
+  if (error instanceof DatabaseConfigError) {
+    console.error(`[${tag}] ${error.code}: ${error.message}`);
+    res.status(503).json({ error: error.message });
+    return;
+  }
+  console.error(
+    `[${tag}]`,
+    error instanceof Error ? error.message : 'Unexpected server error',
+  );
+  res.status(500).json({ error: fallbackMessage });
+}
+
 export function createApiRouter(): Router {
   const router = express.Router();
 
   router.use(express.json({ limit: '2mb' }));
+  router.use((req, _res, next) => {
+    if (typeof req.body === 'string' && req.body.trim().startsWith('{')) {
+      try {
+        req.body = JSON.parse(req.body);
+      } catch {
+        // Mantém body original se não for JSON válido
+      }
+    }
+    next();
+  });
 
   // ===========================================================================
   // Autenticação administrativa (scrypt + sessões Bearer no SQL)
@@ -255,8 +283,13 @@ export function createApiRouter(): Router {
         authenticated: Boolean(session),
         username: session?.username ?? null,
       });
-    } catch {
-      res.status(500).json({ error: 'Erro ao consultar status de autenticação.' });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/auth/status',
+        'Erro ao consultar status de autenticação.',
+        error,
+      );
     }
   });
 
@@ -289,8 +322,13 @@ export function createApiRouter(): Router {
         username: session.username,
         expiresAt: session.expiresAt,
       });
-    } catch {
-      res.status(500).json({ error: 'Erro ao configurar senha de administrador.' });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/auth/setup',
+        'Erro ao configurar senha de administrador.',
+        error,
+      );
     }
   });
 
@@ -323,8 +361,13 @@ export function createApiRouter(): Router {
         username: session.username,
         expiresAt: session.expiresAt,
       });
-    } catch {
-      res.status(500).json({ error: 'Erro ao autenticar administrador.' });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/auth/login',
+        'Erro ao autenticar administrador.',
+        error,
+      );
     }
   });
 
@@ -334,8 +377,8 @@ export function createApiRouter(): Router {
       await revokeSessionToken(token);
       res.setHeader('Cache-Control', 'no-store');
       res.json({ ok: true });
-    } catch {
-      res.status(500).json({ error: 'Erro ao encerrar sessão.' });
+    } catch (error) {
+      sendServerError(res, 'api/auth/logout', 'Erro ao encerrar sessão.', error);
     }
   });
 
@@ -1104,6 +1147,8 @@ export function createApiRouter(): Router {
 export function createStandaloneApiApp(): Express {
   const app = express();
   app.disable('x-powered-by');
-  app.use('/api', createApiRouter());
+  const router = createApiRouter();
+  app.use('/api', router);
+  app.use('/', router);
   return app;
 }

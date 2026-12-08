@@ -69,8 +69,11 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       } else {
         setUsername(null);
       }
-    } catch {
+    } catch (error) {
       setUsername(null);
+      if (error instanceof Error && error.message && !error.message.includes('401')) {
+        setAuthError(error.message);
+      }
     } finally {
       setAuthReady(true);
     }

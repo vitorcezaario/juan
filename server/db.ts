@@ -4,6 +4,15 @@ import { Pool } from 'pg';
 
 export type SqlParam = string | number | boolean | null;
 
+export class DatabaseConfigError extends Error {
+  readonly code: string;
+  constructor(message: string, code = 'DB_CONFIG_ERROR') {
+    super(message);
+    this.name = 'DatabaseConfigError';
+    this.code = code;
+  }
+}
+
 export interface SqlDatabase {
   readonly driver: 'postgres' | 'sqlite';
   query<T extends Record<string, unknown> = Record<string, unknown>>(
@@ -139,7 +148,9 @@ function createPostgresAdapter(pool: Pool): SqlDatabase {
       sql: string,
       params: SqlParam[] = [],
     ): Promise<T[]> {
-      const normalized = params.map((p) => (typeof p === 'boolean' ? (p ? 1 : 0) : p));
+      const normalized = params.map((p) =>
+        typeof p === 'boolean' ? (p ? 1 : 0) : p,
+      );
       const result = await runner.query(sql, normalized);
       return result.rows as T[];
     },
@@ -151,7 +162,9 @@ function createPostgresAdapter(pool: Pool): SqlDatabase {
       return rows[0] ?? null;
     },
     async execute(sql: string, params: SqlParam[] = []) {
-      const normalized = params.map((p) => (typeof p === 'boolean' ? (p ? 1 : 0) : p));
+      const normalized = params.map((p) =>
+        typeof p === 'boolean' ? (p ? 1 : 0) : p,
+      );
       const result = await runner.query(sql, normalized);
       return { changes: result.rowCount ?? 0 };
     },
@@ -183,10 +196,24 @@ function createPostgresAdapter(pool: Pool): SqlDatabase {
 }
 
 async function createSqliteAdapter(): Promise<SqlDatabase> {
-  const sqliteModule = await import('node:sqlite');
-  const dataDir = process.env.VERCEL
-    ? '/tmp/fr0ggyart-data'
-    : path.resolve(process.cwd(), 'data');
+  if (process.env.VERCEL) {
+    throw new DatabaseConfigError(
+      'Banco PostgreSQL não configurado na Vercel. Conecte um banco Neon/Postgres na aba Storage da Vercel (ou adicione DATABASE_URL em Environment Variables) e faça Redeploy.',
+      'MISSING_DATABASE_URL',
+    );
+  }
+
+  let sqliteModule: typeof import('node:sqlite');
+  try {
+    sqliteModule = await import('node:sqlite');
+  } catch {
+    throw new DatabaseConfigError(
+      'Driver SQLite local indisponível neste ambiente. Configure a variável DATABASE_URL com um banco PostgreSQL.',
+      'SQLITE_UNAVAILABLE',
+    );
+  }
+
+  const dataDir = path.resolve(process.cwd(), 'data');
   fs.mkdirSync(dataDir, { recursive: true });
   const dbPath = path.join(dataDir, 'portfolio.sqlite');
 
@@ -236,21 +263,87 @@ async function createSqliteAdapter(): Promise<SqlDatabase> {
   return adapter;
 }
 
-let dbPromise: Promise<SqlDatabase> | null = null;
+function sanitizeDatabaseUrl(raw: string): string {
+  let cleaned = raw.trim();
+  // Remove comando "psql '...'" caso o usuário tenha colado o snippet inteiro do Neon
+  const psqlMatch = cleaned.match(/^psql\s+['"]?(postgresql?:\/\/[^'"]+)['"]?$/i);
+  if (psqlMatch) {
+    cleaned = psqlMatch[1].trim();
+  }
+  // Remove aspas simples/duplas acidentais envolvendo a variável
+  if (
+    (cleaned.startsWith('"') && cleaned.endsWith('"')) ||
+    (cleaned.startsWith("'") && cleaned.endsWith("'"))
+  ) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  return cleaned;
+}
 
 function resolveDatabaseUrl(): string | null {
-  const candidates = [
-    process.env.DATABASE_URL,
-    process.env.POSTGRES_URL,
-    process.env.POSTGRES_PRISMA_URL,
+  const priorityKeys = [
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'POSTGRES_PRISMA_URL',
+    'POSTGRES_URL_NON_POOLING',
+    'NEON_DATABASE_URL',
   ];
-  for (const candidate of candidates) {
-    if (typeof candidate === 'string' && candidate.trim()) {
-      return candidate.trim();
+  for (const key of priorityKeys) {
+    const value = process.env[key];
+    if (typeof value === 'string' && value.trim()) {
+      return sanitizeDatabaseUrl(value);
+    }
+  }
+  // Detecta também variáveis com prefixo customizado criado pela Vercel Storage (ex.: STORAGE_DATABASE_URL)
+  for (const [key, value] of Object.entries(process.env)) {
+    if (
+      typeof value === 'string' &&
+      value.trim() &&
+      /(?:^|_)(?:DATABASE_URL|POSTGRES_URL)$/i.test(key)
+    ) {
+      return sanitizeDatabaseUrl(value);
     }
   }
   return null;
 }
+
+function normalizePostgresConnection(rawUrl: string): {
+  connectionString: string;
+  ssl: false | { rejectUnauthorized: boolean };
+} {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new DatabaseConfigError(
+      'A variável DATABASE_URL está com formato inválido. Cole apenas a URL começando com postgresql:// (sem "psql" nem aspas).',
+      'INVALID_DATABASE_URL',
+    );
+  }
+
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new DatabaseConfigError(
+      'A variável DATABASE_URL precisa começar com postgresql:// ou postgres://.',
+      'INVALID_DATABASE_URL',
+    );
+  }
+
+  const sslMode = (parsed.searchParams.get('sslmode') || '').toLowerCase();
+  const isLocalHost =
+    parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  const disableSsl = sslMode === 'disable' || isLocalHost;
+
+  // Remove parâmetros que geram conflito/alerta no pg-connection-string quando controlamos SSL explicitamente
+  parsed.searchParams.delete('sslmode');
+  parsed.searchParams.delete('channel_binding');
+
+  return {
+    connectionString: parsed.toString(),
+    ssl: disableSsl ? false : { rejectUnauthorized: false },
+  };
+}
+
+let dbPromise: Promise<SqlDatabase> | null = null;
 
 export function getDb(): Promise<SqlDatabase> {
   if (!dbPromise) {
@@ -259,27 +352,41 @@ export function getDb(): Promise<SqlDatabase> {
       let adapter: SqlDatabase;
 
       if (databaseUrl) {
-        const needsSsl =
-          !/localhost|127\.0\.0\.1/i.test(databaseUrl) &&
-          !/sslmode=disable/i.test(databaseUrl);
+        const pgConfig = normalizePostgresConnection(databaseUrl);
         const pool = new Pool({
-          connectionString: databaseUrl,
-          max: 8,
-          idleTimeoutMillis: 30_000,
+          connectionString: pgConfig.connectionString,
+          max: process.env.VERCEL ? 3 : 8,
+          idleTimeoutMillis: 20_000,
           connectionTimeoutMillis: 10_000,
-          ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+          ssl: pgConfig.ssl,
+        });
+        pool.on('error', (err) => {
+          console.error('[db] Erro inesperado na conexão PostgreSQL:', err.message);
         });
         adapter = createPostgresAdapter(pool);
       } else {
         adapter = await createSqliteAdapter();
       }
 
-      for (const ddl of SCHEMA_STATEMENTS) {
-        await adapter.execute(ddl);
+      try {
+        for (const ddl of SCHEMA_STATEMENTS) {
+          await adapter.execute(ddl);
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'erro desconhecido';
+        console.error('[db] Falha ao inicializar banco SQL:', reason);
+        throw new DatabaseConfigError(
+          'Não foi possível conectar ao banco PostgreSQL. Confira DATABASE_URL (usuário, senha e rede) nas variáveis de ambiente e faça Redeploy.',
+          'DB_CONNECTION_FAILED',
+        );
       }
 
       return adapter;
-    })();
+    })().catch((err) => {
+      // Nunca mantém uma promise rejeitada em cache para permitir recuperação imediata
+      dbPromise = null;
+      throw err;
+    });
   }
   return dbPromise;
 }
