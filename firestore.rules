@@ -35,10 +35,12 @@ service cloud.firestore {
 
     // Bootstrapped site admins (zero DB reads - safe inside allow list)
     function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email in [
-        'juan.texugo.roxo@gmail.com',
-        'kikocezario@gmail.com'
-      ];
+      return isVerified() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() in [
+          'juan.texugo.roxo@gmail.com',
+          'kikocezario@gmail.com'
+        ];
     }
 
     // Full admin check for single-document reads and all writes
@@ -60,21 +62,18 @@ service cloud.firestore {
         val.size() >= 2 &&
         val.size() <= 2048 &&
         (
-          (val.size() >= 9 && val[0:8] == 'https://') ||
-          (val.size() >= 9 && val[0:8] == 'media://') ||
+          (val.size() >= 9 && (val[0:8] == 'https://' || val[0:8] == 'media://')) ||
           val[0:1] == '/'
         );
     }
 
-    function isValidOptionalHttpsUrl(data, field, maxLen) {
-      return !(field in data) || (
-        data[field] is string &&
-        data[field].size() <= maxLen &&
+    function isOptHttps(val) {
+      return val is string &&
+        val.size() <= 1024 &&
         (
-          data[field] == '' ||
-          (data[field].size() >= 9 && data[field][0:8] == 'https://')
-        )
-      );
+          val == '' ||
+          (val.size() >= 9 && val[0:8] == 'https://')
+        );
     }
 
     function isValidOptionalString(data, field, maxLen) {
@@ -82,72 +81,67 @@ service cloud.firestore {
     }
 
     function isValidDimension(val) {
-      return val is int && val >= 1 && val <= 20000;
+      return val is number && val >= 1 && val <= 20000;
     }
 
-    // Pillar 5: Bounded array validators with explicit size and element shape checks
-    function isValidOptionalLinkList(data, field, maxLen) {
-      return !(field in data) || (
-        data[field] is list &&
-        data[field].size() <= maxLen &&
-        (
-          data[field].size() == 0 || (
-            data[field][0] is map &&
-            data[field][0].keys().hasAll(['label', 'url']) &&
-            data[field][0].keys().hasOnly(['label', 'url']) &&
-            data[field][0].label is string && data[field][0].label.size() >= 1 && data[field][0].label.size() <= 80 &&
-            data[field][0].url is string && data[field][0].url.size() >= 9 && data[field][0].url.size() <= 1024 &&
-            data[field][0].url[0:8] == 'https://'
-          )
-        )
-      );
+    // Pillar 5: Bounded array validators with explicit size and element shape checks using O(1) Set key checks
+    function isValidLinkItem(item) {
+      let k = item.keys().toSet();
+      return k.hasAll(['label', 'url']) &&
+        k.hasOnly(['label', 'url']) &&
+        item.label is string && item.label.size() >= 1 && item.label.size() <= 80 &&
+        item.url is string && item.url.size() >= 9 && item.url.size() <= 1024 &&
+        item.url[0:8] == 'https://';
     }
 
-    function isValidOptionalMediaList(data, field, maxLen) {
-      return !(field in data) || (
-        data[field] is list &&
-        data[field].size() <= maxLen &&
-        (
-          data[field].size() == 0 || (
-            data[field][0] is map &&
-            data[field][0].keys().hasAll(['imageUrl']) &&
-            data[field][0].keys().hasOnly(['imageUrl', 'storagePath', 'caption']) &&
-            isValidImageUrl(data[field][0].imageUrl) &&
-            isValidOptionalString(data[field][0], 'storagePath', 300) &&
-            isValidOptionalString(data[field][0], 'caption', 160)
-          )
-        )
-      );
+    function isValidLinkList(val, maxLen) {
+      return val is list &&
+        val.size() <= maxLen &&
+        (val.size() == 0 || (val[0] is map && isValidLinkItem(val[0])));
     }
 
-    function isValidOptionalDiscographyList(data, field, maxLen) {
-      return !(field in data) || (
-        data[field] is list &&
-        data[field].size() <= maxLen &&
-        (
-          data[field].size() == 0 || (
-            data[field][0] is map &&
-            data[field][0].keys().hasAll(['title']) &&
-            data[field][0].keys().hasOnly(['title', 'year', 'coverUrl', 'storagePath', 'listenUrl']) &&
-            data[field][0].title is string && data[field][0].title.size() >= 1 && data[field][0].title.size() <= 140 &&
-            isValidOptionalString(data[field][0], 'year', 10) &&
-            (!('coverUrl' in data[field][0]) || data[field][0].coverUrl == '' || isValidImageUrl(data[field][0].coverUrl)) &&
-            isValidOptionalString(data[field][0], 'storagePath', 300) &&
-            isValidOptionalHttpsUrl(data[field][0], 'listenUrl', 1024)
-          )
-        )
-      );
+    function isValidMediaItem(item) {
+      let k = item.keys().toSet();
+      return k.hasAll(['imageUrl']) &&
+        k.hasOnly(['imageUrl', 'storagePath', 'caption']) &&
+        isValidImageUrl(item.imageUrl) &&
+        (!('storagePath' in item) || (item.storagePath is string && item.storagePath.size() <= 300)) &&
+        (!('caption' in item) || (item.caption is string && item.caption.size() <= 160));
+    }
+
+    function isValidMediaList(val, maxLen) {
+      return val is list &&
+        val.size() <= maxLen &&
+        (val.size() == 0 || (val[0] is map && isValidMediaItem(val[0])));
+    }
+
+    function isValidDiscItem(item) {
+      let k = item.keys().toSet();
+      return k.hasAll(['title']) &&
+        k.hasOnly(['title', 'year', 'coverUrl', 'storagePath', 'listenUrl']) &&
+        item.title is string && item.title.size() >= 1 && item.title.size() <= 140 &&
+        (!('year' in item) || (item.year is string && item.year.size() <= 10)) &&
+        (!('coverUrl' in item) || item.coverUrl == '' || isValidImageUrl(item.coverUrl)) &&
+        (!('storagePath' in item) || (item.storagePath is string && item.storagePath.size() <= 300)) &&
+        (!('listenUrl' in item) || isOptHttps(item.listenUrl));
+    }
+
+    function isValidDiscList(val, maxLen) {
+      return val is list &&
+        val.size() <= maxLen &&
+        (val.size() == 0 || (val[0] is map && isValidDiscItem(val[0])));
     }
 
     // =========================================================================
     // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
     // =========================================================================
     function isValidArtwork(data) {
-      return data.keys().hasAll([
+      let k = data.keys().toSet();
+      return k.hasAll([
         'alt', 'imageUrl', 'width', 'height', 'variant',
         'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
-      data.keys().hasOnly([
+      k.hasOnly([
         'title', 'alt', 'imageUrl', 'storagePath', 'width', 'height',
         'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
@@ -166,11 +160,12 @@ service cloud.firestore {
     }
 
     function isValidPhoto(data) {
-      return data.keys().hasAll([
+      let k = data.keys().toSet();
+      return k.hasAll([
         'alt', 'imageUrl', 'width', 'height', 'variant',
         'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
-      data.keys().hasOnly([
+      k.hasOnly([
         'caption', 'location', 'date', 'alt', 'imageUrl', 'storagePath',
         'width', 'height', 'variant', 'sortOrder', 'published', 'ownerId',
         'createdAt', 'updatedAt'
@@ -192,11 +187,12 @@ service cloud.firestore {
     }
 
     function isValidRecommendation(data) {
-      return data.keys().hasAll([
+      let k = data.keys().toSet();
+      return k.hasAll([
         'album', 'artist', 'coverUrl', 'rating', 'width', 'height',
         'variant', 'sortOrder', 'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
-      data.keys().hasOnly([
+      k.hasOnly([
         'category', 'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
         'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
         'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
@@ -205,20 +201,20 @@ service cloud.firestore {
       (!('category' in data) || (data.category is string && data.category in ['artist', 'album'])) &&
       data.album is string && data.album.size() >= 1 && data.album.size() <= 140 &&
       data.artist is string && data.artist.size() >= 1 && data.artist.size() <= 120 &&
-      isValidOptionalString(data, 'year', 10) &&
-      isValidOptionalString(data, 'city', 100) &&
-      isValidOptionalString(data, 'members', 400) &&
+      (!('year' in data) || (data.year is string && data.year.size() <= 10)) &&
+      (!('city' in data) || (data.city is string && data.city.size() <= 100)) &&
+      (!('members' in data) || (data.members is string && data.members.size() <= 400)) &&
       isValidImageUrl(data.coverUrl) &&
-      isValidOptionalString(data, 'storagePath', 300) &&
-      data.rating is int && data.rating >= 1 && data.rating <= 5 &&
-      isValidOptionalString(data, 'note', 800) &&
-      isValidOptionalHttpsUrl(data, 'listenUrl', 1024) &&
-      isValidOptionalHttpsUrl(data, 'spotifyUrl', 1024) &&
-      isValidOptionalHttpsUrl(data, 'soundcloudUrl', 1024) &&
-      isValidOptionalHttpsUrl(data, 'instagramUrl', 1024) &&
-      isValidOptionalLinkList(data, 'bandLinks', 8) &&
-      isValidOptionalMediaList(data, 'bandPhotos', 20) &&
-      isValidOptionalDiscographyList(data, 'discography', 16) &&
+      (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 300)) &&
+      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+      (!('note' in data) || (data.note is string && data.note.size() <= 800)) &&
+      (!('listenUrl' in data) || isOptHttps(data.listenUrl)) &&
+      (!('spotifyUrl' in data) || isOptHttps(data.spotifyUrl)) &&
+      (!('soundcloudUrl' in data) || isOptHttps(data.soundcloudUrl)) &&
+      (!('instagramUrl' in data) || isOptHttps(data.instagramUrl)) &&
+      (!('bandLinks' in data) || isValidLinkList(data.bandLinks, 8)) &&
+      (!('bandPhotos' in data) || isValidMediaList(data.bandPhotos, 20)) &&
+      (!('discography' in data) || isValidDiscList(data.discography, 16)) &&
       isValidDimension(data.width) &&
       isValidDimension(data.height) &&
       isValidVariant(data.variant) &&
@@ -230,11 +226,12 @@ service cloud.firestore {
     }
 
     function isValidMediaAsset(data) {
-      return data.keys().hasAll([
+      let k = data.keys().toSet();
+      return k.hasAll([
         'dataUrl', 'mimeType', 'width', 'height',
         'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
-      data.keys().hasOnly([
+      k.hasOnly([
         'dataUrl', 'mimeType', 'width', 'height',
         'published', 'ownerId', 'createdAt', 'updatedAt'
       ]) &&
@@ -258,8 +255,9 @@ service cloud.firestore {
     }
 
     function isValidUserProfile(data, userId) {
-      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
-      data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+      let k = data.keys().toSet();
+      return k.hasAll(['uid', 'email', 'role', 'createdAt', 'updatedAt']) &&
+      k.hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
       isValidId(data.uid) &&
       data.uid == userId &&
       data.email is string && data.email.size() >= 3 && data.email.size() <= 254 &&
@@ -270,8 +268,9 @@ service cloud.firestore {
     }
 
     function isValidSiteSettings(data) {
-      return data.keys().hasAll(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
-      data.keys().hasOnly(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
+      let k = data.keys().toSet();
+      return k.hasAll(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
+      k.hasOnly(['listenbrainzUsername', 'ownerId', 'createdAt', 'updatedAt']) &&
       data.listenbrainzUsername is string &&
       data.listenbrainzUsername.size() <= 64 &&
       data.listenbrainzUsername.matches('^[a-zA-Z0-9._-]{0,64}$') &&
@@ -369,17 +368,13 @@ service cloud.firestore {
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'category', 'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
-            'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
-            'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
-            'sortOrder', 'published', 'updatedAt'
-          ])) ||
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'sortOrder', 'published', 'updatedAt'
-          ]))
-        );
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'category', 'album', 'artist', 'year', 'city', 'members', 'coverUrl', 'storagePath',
+          'rating', 'note', 'listenUrl', 'spotifyUrl', 'soundcloudUrl', 'instagramUrl',
+          'bandLinks', 'bandPhotos', 'discography', 'width', 'height', 'variant',
+          'sortOrder', 'published', 'updatedAt'
+        ]);
 
       allow delete: if isVerified() && isValidId(recommendationId) && isAdmin();
     }

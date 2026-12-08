@@ -1,12 +1,14 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
   type DragEvent,
   type FormEvent,
 } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -15,10 +17,13 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Music2,
   Pencil,
+  Plus,
   Star,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
 import { useResolvedMediaUrl } from '../lib/mediaStore';
@@ -35,7 +40,6 @@ import {
   subscribeAllCollectionAdmin,
   swapItemsOrder,
   syncRecommendationBandPhotos,
-  syncRecommendationDiscography,
   togglePublished,
   updateArtwork,
   updatePhoto,
@@ -44,7 +48,6 @@ import {
   validateImageFile,
   validateOptionalHttpsUrl,
   type ArtworkRecord,
-  type DiscographyItem,
   type ExternalLinkItem,
   type MediaPhotoItem,
   type PhotoRecord,
@@ -58,12 +61,16 @@ import {
   SketchDivider,
   type SketchVariant,
 } from '../components/SketchPrimitives';
-import {
-  DiscographyEditor,
-  LinksListEditor,
-  MediaPhotosEditor,
-} from '../components/AdminMusicEditors';
+import { LinksListEditor, MediaPhotosEditor } from '../components/AdminMusicEditors';
 import { ListeningSettingsPanel } from '../components/ListeningSettingsPanel';
+import {
+  AdminArtistWizard,
+  ARTIST_WIZARD_STEPS,
+  createArtistDraftFromRecord,
+  createEmptyArtistDraft,
+  isArtistDraftDirty,
+  type ArtistDraftState,
+} from '../components/AdminArtistWizard';
 
 interface AdminPageProps {
   onBackToSite: () => void;
@@ -79,28 +86,14 @@ const SECTION_TABS: {
   label: string;
   route: PageRoute;
   viewLabel: string;
-  newTitle: string;
 }[] = [
-  {
-    id: 'artworks',
-    label: 'artes',
-    route: '/',
-    viewLabel: 'Ver no mural',
-    newTitle: 'nova arte',
-  },
-  {
-    id: 'photos',
-    label: 'fotos',
-    route: '/fotos',
-    viewLabel: 'Ver nas fotos',
-    newTitle: 'nova foto',
-  },
+  { id: 'artworks', label: 'artes', route: '/', viewLabel: 'Ver no mural' },
+  { id: 'photos', label: 'fotos', route: '/fotos', viewLabel: 'Ver nas fotos' },
   {
     id: 'recommendations',
     label: 'recomendações',
     route: '/recomendacoes',
     viewLabel: 'Ver recomendações',
-    newTitle: 'nova recomendação',
   },
 ];
 
@@ -134,6 +127,8 @@ function ResolvedAdminImage({
 }
 
 export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
+  const prefersReducedMotion = useReducedMotion();
+  const simpleFileInputId = useId();
   const {
     user,
     authReady,
@@ -146,16 +141,74 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
 
   const [activeTab, setActiveTab] =
     useState<PortfolioCollectionName>('artworks');
+  const [recSubTab, setRecSubTab] =
+    useState<RecommendationCategory>('artist');
+  const [showListeningConfig, setShowListeningConfig] = useState(false);
+
   const [artworks, setArtworks] = useState<ArtworkRecord[]>([]);
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
   >([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Estado do formulário unificado
+  // =========================================================================
+  // Estado exclusivo do fluxo por etapas da aba ARTISTAS (com rascunho Manter/Descartar)
+  // =========================================================================
+  const [artistWizardOpen, setArtistWizardOpen] = useState(false);
+  const [artistDraft, setArtistDraft] = useState<ArtistDraftState | null>(null);
+  const [artistBaseline, setArtistBaseline] =
+    useState<ArtistDraftState | null>(null);
+  const [pendingArtistAction, setPendingArtistAction] = useState<
+    (() => void) | null
+  >(null);
+
+  const hasUnsavedArtistDraft = useMemo(() => {
+    if (!artistDraft) return false;
+    return isArtistDraftDirty(artistDraft, artistBaseline);
+  }, [artistDraft, artistBaseline]);
+
+  // Proteção ao fechar a aba do navegador quando há rascunho de Artista não salvo
+  useEffect(() => {
+    if (!hasUnsavedArtistDraft) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedArtistDraft]);
+
+  // Libera objectURL do rascunho ao desmontar
+  const artistDraftRef = useRef<ArtistDraftState | null>(null);
+  artistDraftRef.current = artistDraft;
+  useEffect(() => {
+    return () => {
+      if (artistDraftRef.current?.filePreviewUrl) {
+        URL.revokeObjectURL(artistDraftRef.current.filePreviewUrl);
+      }
+    };
+  }, []);
+
+  const clearArtistDraft = useCallback(() => {
+    setArtistDraft((prev) => {
+      if (prev?.filePreviewUrl) {
+        URL.revokeObjectURL(prev.filePreviewUrl);
+      }
+      return null;
+    });
+    setArtistBaseline(null);
+    setArtistWizardOpen(false);
+  }, []);
+
+  // =========================================================================
+  // Estado do editor simples (1 etapa) para ARTES, FOTOS e ÁLBUNS
+  // =========================================================================
+  const [simpleModalOpen, setSimpleModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingStoragePath, setEditingStoragePath] = useState<string>('');
+  const [editingStoragePath, setEditingStoragePath] = useState('');
   const [editingPrevStoragePaths, setEditingPrevStoragePaths] = useState<
     string[]
   >([]);
@@ -168,51 +221,35 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   }>({ width: 1200, height: 1200 });
   const [isDragging, setIsDragging] = useState(false);
 
-  // Campos de Artes e Fotos
   const [title, setTitle] = useState('');
   const [alt, setAlt] = useState('');
   const [caption, setCaption] = useState('');
   const [location, setLocation] = useState('');
   const [date, setDate] = useState('');
 
-  // Campos de Artistas e Álbuns (Recomendações)
-  const [recCategory, setRecCategory] =
-    useState<RecommendationCategory>('artist');
-  const [recListFilter, setRecListFilter] = useState<
-    'all' | RecommendationCategory
-  >('all');
-  const [album, setAlbum] = useState('');
-  const [artist, setArtist] = useState('');
-  const [year, setYear] = useState('');
-  const [city, setCity] = useState('');
-  const [members, setMembers] = useState('');
-  const [rating, setRating] = useState(5);
-  const [note, setNote] = useState('');
-  const [listenUrl, setListenUrl] = useState('');
-  const [spotifyUrl, setSpotifyUrl] = useState('');
-  const [soundcloudUrl, setSoundcloudUrl] = useState('');
-  const [instagramUrl, setInstagramUrl] = useState('');
-  const [bandLinks, setBandLinks] = useState<ExternalLinkItem[]>([]);
-  const [bandPhotos, setBandPhotos] = useState<MediaPhotoItem[]>([]);
-  const [discography, setDiscography] = useState<DiscographyItem[]>([]);
-  const [mediaSyncHint, setMediaSyncHint] = useState<string | null>(null);
-  const [discSyncHint, setDiscSyncHint] = useState<string | null>(null);
-  const discographyFlushRef = useRef<(() => DiscographyItem | null) | null>(
+  // Campos exclusivos de Álbuns no editor simples
+  const [albumName, setAlbumName] = useState('');
+  const [albumArtist, setAlbumArtist] = useState('');
+  const [albumYear, setAlbumYear] = useState('');
+  const [albumRating, setAlbumRating] = useState(5);
+  const [albumNote, setAlbumNote] = useState('');
+  const [albumSpotifyUrl, setAlbumSpotifyUrl] = useState('');
+  const [albumSoundcloudUrl, setAlbumSoundcloudUrl] = useState('');
+  const [albumInstagramUrl, setAlbumInstagramUrl] = useState('');
+  const [albumListenUrl, setAlbumListenUrl] = useState('');
+  const [albumLinks, setAlbumLinks] = useState<ExternalLinkItem[]>([]);
+  const [albumPhotos, setAlbumPhotos] = useState<MediaPhotoItem[]>([]);
+  const [albumMediaSyncHint, setAlbumMediaSyncHint] = useState<string | null>(
     null,
   );
 
-  // Compartilhados
   const [variant, setVariant] = useState<SketchVariant>('a');
   const [published, setPublished] = useState(true);
-
   const [submitting, setSubmitting] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Assina todas as 3 coleções apenas quando autenticado como admin
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
 
@@ -240,7 +277,6 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     };
   }, [authReady, isAdmin, user]);
 
-  // Limpa ObjectURL ao trocar ou desmontar arquivo
   useEffect(() => {
     return () => {
       if (filePreviewUrl) {
@@ -249,7 +285,19 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     };
   }, [filePreviewUrl]);
 
-  const resetForm = useCallback(() => {
+  // Fecha o modal simples com ESC
+  useEffect(() => {
+    if (!simpleModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !submitting) {
+        setSimpleModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [simpleModalOpen, submitting]);
+
+  const resetSimpleForm = useCallback(() => {
     setEditingId(null);
     setEditingStoragePath('');
     setEditingPrevStoragePaths([]);
@@ -260,31 +308,23 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     });
     setImageUrl('');
     setDimensions({ width: 1200, height: 1200 });
-
     setTitle('');
     setAlt('');
     setCaption('');
     setLocation('');
     setDate('');
-
-    setRecCategory('artist');
-    setAlbum('');
-    setArtist('');
-    setYear('');
-    setCity('');
-    setMembers('');
-    setRating(5);
-    setNote('');
-    setListenUrl('');
-    setSpotifyUrl('');
-    setSoundcloudUrl('');
-    setInstagramUrl('');
-    setBandLinks([]);
-    setBandPhotos([]);
-    setDiscography([]);
-    setMediaSyncHint(null);
-    setDiscSyncHint(null);
-
+    setAlbumName('');
+    setAlbumArtist('');
+    setAlbumYear('');
+    setAlbumRating(5);
+    setAlbumNote('');
+    setAlbumSpotifyUrl('');
+    setAlbumSoundcloudUrl('');
+    setAlbumInstagramUrl('');
+    setAlbumListenUrl('');
+    setAlbumLinks([]);
+    setAlbumPhotos([]);
+    setAlbumMediaSyncHint(null);
     setVariant('a');
     setPublished(true);
     setFormError(null);
@@ -294,16 +334,142 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
   }, []);
 
-  const handleSwitchTab = useCallback(
-    (tab: PortfolioCollectionName) => {
-      if (tab === activeTab) return;
-      setActiveTab(tab);
-      setConfirmDeleteId(null);
-      setStatusMessage(null);
-      resetForm();
-    },
-    [activeTab, resetForm],
-  );
+  const recCounts = useMemo(() => {
+    let artistCount = 0;
+    let albumCount = 0;
+    for (const item of recommendations) {
+      if (item.category === 'album') {
+        albumCount += 1;
+      } else {
+        artistCount += 1;
+      }
+    }
+    return { total: recommendations.length, artistCount, albumCount };
+  }, [recommendations]);
+
+  const currentCollectionItems = useMemo<AdminRecord[]>(() => {
+    if (activeTab === 'artworks') return artworks;
+    if (activeTab === 'photos') return photos;
+    return recommendations;
+  }, [activeTab, artworks, photos, recommendations]);
+
+  const displayedItems = useMemo<AdminRecord[]>(() => {
+    if (activeTab !== 'recommendations') return currentCollectionItems;
+    return recommendations.filter((item) => {
+      const cat: RecommendationCategory =
+        item.category === 'album' ? 'album' : 'artist';
+      return cat === recSubTab;
+    });
+  }, [activeTab, currentCollectionItems, recSubTab, recommendations]);
+
+  const nextSortOrder = useMemo(() => {
+    if (currentCollectionItems.length === 0) return 10;
+    const maxOrder = currentCollectionItems.reduce(
+      (max, item) => Math.max(max, item.sortOrder || 0),
+      0,
+    );
+    return maxOrder + 10;
+  }, [currentCollectionItems]);
+
+  const openNewArtistWizard = () => {
+    setStatusMessage(null);
+    // Se já há um rascunho de novo artista guardado, retoma direto
+    if (artistDraft && !artistDraft.editingId) {
+      setArtistWizardOpen(true);
+      return;
+    }
+    if (hasUnsavedArtistDraft) {
+      setPendingArtistAction(() => () => {
+        clearArtistDraft();
+        const fresh = createEmptyArtistDraft(nextSortOrder);
+        setArtistDraft(fresh);
+        setArtistBaseline(null);
+        setArtistWizardOpen(true);
+      });
+      return;
+    }
+    const fresh = createEmptyArtistDraft(nextSortOrder);
+    setArtistDraft(fresh);
+    setArtistBaseline(null);
+    setArtistWizardOpen(true);
+  };
+
+  const openEditArtistWizard = (item: RecommendationRecord) => {
+    setStatusMessage(null);
+    if (artistDraft && artistDraft.editingId === item.id) {
+      setArtistWizardOpen(true);
+      return;
+    }
+    const launch = () => {
+      clearArtistDraft();
+      const loaded = createArtistDraftFromRecord(item);
+      setArtistDraft(loaded);
+      setArtistBaseline(loaded);
+      setArtistWizardOpen(true);
+    };
+    if (hasUnsavedArtistDraft) {
+      setPendingArtistAction(() => launch);
+      return;
+    }
+    launch();
+  };
+
+  const openNewSimpleModal = () => {
+    setStatusMessage(null);
+    resetSimpleForm();
+    setSimpleModalOpen(true);
+  };
+
+  const startEditingArtwork = (item: ArtworkRecord) => {
+    resetSimpleForm();
+    setEditingId(item.id);
+    setEditingStoragePath(item.storagePath ?? '');
+    setImageUrl(item.imageUrl);
+    setDimensions({ width: item.width, height: item.height });
+    setTitle(item.title ?? '');
+    setAlt(item.alt ?? '');
+    setVariant(item.variant);
+    setPublished(item.published);
+    setSimpleModalOpen(true);
+  };
+
+  const startEditingPhoto = (item: PhotoRecord) => {
+    resetSimpleForm();
+    setEditingId(item.id);
+    setEditingStoragePath(item.storagePath ?? '');
+    setImageUrl(item.imageUrl);
+    setDimensions({ width: item.width, height: item.height });
+    setCaption(item.caption ?? '');
+    setLocation(item.location ?? '');
+    setDate(item.date ?? '');
+    setAlt(item.alt ?? '');
+    setVariant(item.variant);
+    setPublished(item.published);
+    setSimpleModalOpen(true);
+  };
+
+  const startEditingAlbum = (item: RecommendationRecord) => {
+    resetSimpleForm();
+    setEditingId(item.id);
+    setEditingStoragePath(item.storagePath ?? '');
+    setEditingPrevStoragePaths(collectRecommendationStoragePaths(item));
+    setImageUrl(item.coverUrl);
+    setDimensions({ width: item.width, height: item.height });
+    setAlbumName(item.album);
+    setAlbumArtist(item.artist);
+    setAlbumYear(item.year ?? '');
+    setAlbumRating(item.rating);
+    setAlbumNote(item.note ?? '');
+    setAlbumSpotifyUrl(item.spotifyUrl ?? '');
+    setAlbumSoundcloudUrl(item.soundcloudUrl ?? '');
+    setAlbumInstagramUrl(item.instagramUrl ?? '');
+    setAlbumListenUrl(item.listenUrl ?? '');
+    setAlbumLinks(item.bandLinks ?? []);
+    setAlbumPhotos(item.bandPhotos ?? []);
+    setVariant(item.variant);
+    setPublished(item.published);
+    setSimpleModalOpen(true);
+  };
 
   const handlePickFile = useCallback(async (file: File) => {
     const err = validateImageFile(file);
@@ -313,34 +479,30 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
     setFormError(null);
     setSelectedFile(file);
-
     const objectUrl = URL.createObjectURL(file);
     setFilePreviewUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return objectUrl;
     });
-
     const dims = await extractImageDimensionsFromFile(file);
     setDimensions(dims);
   }, []);
 
   const handleDrop = useCallback(
-    (event: DragEvent<HTMLDivElement>) => {
+    (event: DragEvent<HTMLLabelElement>) => {
       event.preventDefault();
       setIsDragging(false);
       const dropped = event.dataTransfer.files?.[0];
-      if (dropped) {
-        void handlePickFile(dropped);
-      }
+      if (dropped) void handlePickFile(dropped);
     },
     [handlePickFile],
   );
 
-  const handleBandPhotosChange = useCallback(
+  const handleAlbumPhotosChange = useCallback(
     (nextPhotos: MediaPhotoItem[], removedStoragePath?: string) => {
-      setBandPhotos(nextPhotos);
+      setAlbumPhotos(nextPhotos);
       if (editingId && activeTab === 'recommendations') {
-        setMediaSyncHint('Salvando mídias na banda...');
+        setAlbumMediaSyncHint('Salvando mídias...');
         void syncRecommendationBandPhotos(
           editingId,
           nextPhotos,
@@ -357,185 +519,41 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               }
               return Array.from(set);
             });
-            setMediaSyncHint(
-              `${saved.length} ${saved.length === 1 ? 'mídia salva' : 'mídias salvas'} na banda`,
+            setAlbumMediaSyncHint(
+              `${saved.length} ${saved.length === 1 ? 'mídia salva' : 'mídias salvas'}`,
             );
           })
           .catch((err) => {
-            setMediaSyncHint(null);
+            setAlbumMediaSyncHint(null);
             setFormError(
-              err instanceof Error
-                ? err.message
-                : 'Erro ao salvar mídias da banda.',
+              err instanceof Error ? err.message : 'Erro ao salvar mídias.',
             );
           });
-      } else if (nextPhotos.length > 0) {
-        setMediaSyncHint(
-          `${nextPhotos.length} ${nextPhotos.length === 1 ? 'mídia pronta' : 'mídias prontas'} · clique em publicar abaixo para salvar`,
-        );
-      } else {
-        setMediaSyncHint(null);
       }
     },
     [activeTab, editingId, published],
   );
 
-  const handleDiscographyChange = useCallback(
-    (nextDiscs: DiscographyItem[], removedStoragePath?: string) => {
-      setDiscography(nextDiscs);
-      if (editingId && activeTab === 'recommendations') {
-        setDiscSyncHint('Salvando discografia na banda...');
-        void syncRecommendationDiscography(
-          editingId,
-          nextDiscs,
-          published,
-          removedStoragePath ? [removedStoragePath] : [],
-        )
-          .then((saved) => {
-            setEditingPrevStoragePaths((prev) => {
-              const set = new Set(
-                prev.filter((p) => p && p !== removedStoragePath),
-              );
-              for (const disc of saved) {
-                if (disc.storagePath) set.add(disc.storagePath);
-              }
-              return Array.from(set);
-            });
-            setDiscSyncHint(
-              `${saved.length} ${saved.length === 1 ? 'disco salvo' : 'discos salvos'} na banda`,
-            );
-          })
-          .catch((err) => {
-            setDiscSyncHint(null);
-            setFormError(
-              err instanceof Error
-                ? err.message
-                : 'Erro ao salvar discografia.',
-            );
-          });
-      } else if (nextDiscs.length > 0) {
-        setDiscSyncHint(
-          `${nextDiscs.length} ${nextDiscs.length === 1 ? 'disco pronto' : 'discos prontos'} · clique em publicar abaixo para salvar`,
-        );
-      } else {
-        setDiscSyncHint(null);
-      }
-    },
-    [activeTab, editingId, published],
-  );
-
-  const currentItems = useMemo<AdminRecord[]>(() => {
-    if (activeTab === 'artworks') return artworks;
-    if (activeTab === 'photos') return photos;
-    return recommendations;
-  }, [activeTab, artworks, photos, recommendations]);
-
-  const displayedItems = useMemo<AdminRecord[]>(() => {
-    if (activeTab !== 'recommendations' || recListFilter === 'all') {
-      return currentItems;
-    }
-    return recommendations.filter((item) => {
-      const cat: RecommendationCategory =
-        item.category === 'album' ? 'album' : 'artist';
-      return cat === recListFilter;
-    });
-  }, [activeTab, currentItems, recListFilter, recommendations]);
-
-  const recCounts = useMemo(() => {
-    let artistCount = 0;
-    let albumCount = 0;
-    for (const item of recommendations) {
-      if (item.category === 'album') {
-        albumCount += 1;
-      } else {
-        artistCount += 1;
-      }
-    }
-    return { total: recommendations.length, artistCount, albumCount };
-  }, [recommendations]);
-
-  const nextSortOrder = useMemo(() => {
-    if (currentItems.length === 0) return 10;
-    const maxOrder = currentItems.reduce(
-      (max, item) => Math.max(max, item.sortOrder || 0),
-      0,
-    );
-    return maxOrder + 10;
-  }, [currentItems]);
-
-  const startEditingArtwork = (item: ArtworkRecord) => {
-    resetForm();
-    setActiveTab('artworks');
-    setEditingId(item.id);
-    setEditingStoragePath(item.storagePath ?? '');
-    setImageUrl(item.imageUrl);
-    setDimensions({ width: item.width, height: item.height });
-    setTitle(item.title ?? '');
-    setAlt(item.alt ?? '');
-    setVariant(item.variant);
-    setPublished(item.published);
-  };
-
-  const startEditingPhoto = (item: PhotoRecord) => {
-    resetForm();
-    setActiveTab('photos');
-    setEditingId(item.id);
-    setEditingStoragePath(item.storagePath ?? '');
-    setImageUrl(item.imageUrl);
-    setDimensions({ width: item.width, height: item.height });
-    setCaption(item.caption ?? '');
-    setLocation(item.location ?? '');
-    setDate(item.date ?? '');
-    setAlt(item.alt ?? '');
-    setVariant(item.variant);
-    setPublished(item.published);
-  };
-
-  const startEditingRecommendation = (item: RecommendationRecord) => {
-    resetForm();
-    setActiveTab('recommendations');
-    setEditingId(item.id);
-    setEditingStoragePath(item.storagePath ?? '');
-    setEditingPrevStoragePaths(collectRecommendationStoragePaths(item));
-    setImageUrl(item.coverUrl);
-    setDimensions({ width: item.width, height: item.height });
-    setRecCategory(item.category === 'album' ? 'album' : 'artist');
-    setAlbum(item.album);
-    setArtist(item.artist);
-    setYear(item.year ?? '');
-    setCity(item.city ?? '');
-    setMembers(item.members ?? '');
-    setRating(item.rating);
-    setNote(item.note ?? '');
-    setListenUrl(item.listenUrl ?? '');
-    setSpotifyUrl(item.spotifyUrl ?? '');
-    setSoundcloudUrl(item.soundcloudUrl ?? '');
-    setInstagramUrl(item.instagramUrl ?? '');
-    setBandLinks(item.bandLinks ?? []);
-    setBandPhotos(item.bandPhotos ?? []);
-    setDiscography(item.discography ?? []);
-    setVariant(item.variant);
-    setPublished(item.published);
-  };
-
-  const handleSubmit = async (event: FormEvent) => {
+  const handleSimpleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setFormError(null);
-    setStatusMessage(null);
 
-    if (activeTab === 'recommendations') {
-      if (recCategory === 'album' && !album.trim()) {
+    const isAlbumMode =
+      activeTab === 'recommendations' && recSubTab === 'album';
+
+    if (isAlbumMode) {
+      if (!albumName.trim()) {
         setFormError('Informe o nome do álbum.');
         return;
       }
-      if (!artist.trim()) {
-        setFormError('Informe o nome da banda ou artista.');
+      if (!albumArtist.trim()) {
+        setFormError('Informe o nome do artista ou banda.');
         return;
       }
       const checks: Array<[string, string]> = [
-        [listenUrl, 'O link para ouvir'],
-        [spotifyUrl, 'O link do Spotify'],
-        [soundcloudUrl, 'O link do SoundCloud'],
+        [albumListenUrl, 'O link para ouvir'],
+        [albumSpotifyUrl, 'O link do Spotify'],
+        [albumSoundcloudUrl, 'O link do SoundCloud'],
       ];
       for (const [urlVal, label] of checks) {
         const err = validateOptionalHttpsUrl(urlVal, label);
@@ -573,7 +591,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       }
 
       const existingItem = editingId
-        ? currentItems.find((item) => item.id === editingId)
+        ? currentCollectionItems.find((item) => item.id === editingId)
         : null;
       const sortOrder = existingItem ? existingItem.sortOrder : nextSortOrder;
 
@@ -591,7 +609,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         };
         if (editingId) {
           await updateArtwork(editingId, payload, previousStoragePath);
-          setStatusMessage('Arte atualizada no mural.');
+          setStatusMessage('Arte atualizada.');
         } else {
           await createArtwork(payload);
           setStatusMessage('Arte publicada no mural.');
@@ -618,30 +636,24 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           setStatusMessage('Foto adicionada à galeria.');
         }
       } else {
-        const pendingDisc = discographyFlushRef.current?.();
-        const finalDiscography =
-          pendingDisc && discography.length < FIELD_LIMITS.maxDiscography
-            ? [...discography, pendingDisc]
-            : discography;
-
         const payload = {
-          category: recCategory,
-          album: album.trim() || artist.trim(),
-          artist,
-          year,
-          city,
-          members,
+          category: 'album' as const,
+          album: albumName,
+          artist: albumArtist,
+          year: albumYear,
+          city: '',
+          members: '',
           coverUrl: finalUrl,
           storagePath: finalStoragePath,
-          rating,
-          note,
-          listenUrl,
-          spotifyUrl,
-          soundcloudUrl,
-          instagramUrl,
-          bandLinks,
-          bandPhotos,
-          discography: finalDiscography,
+          rating: albumRating,
+          note: albumNote,
+          listenUrl: albumListenUrl,
+          spotifyUrl: albumSpotifyUrl,
+          soundcloudUrl: albumSoundcloudUrl,
+          instagramUrl: albumInstagramUrl,
+          bandLinks: albumLinks,
+          bandPhotos: albumPhotos,
+          discography: [],
           width: finalWidth,
           height: finalHeight,
           variant,
@@ -654,22 +666,15 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             payload,
             editingPrevStoragePaths,
           );
-          setStatusMessage(
-            recCategory === 'album'
-              ? 'Álbum atualizado em recomendações.'
-              : 'Ficha do artista atualizada em recomendações.',
-          );
+          setStatusMessage('Álbum atualizado em Recomendações.');
         } else {
           await createRecommendation(payload);
-          setStatusMessage(
-            recCategory === 'album'
-              ? 'Álbum adicionado às recomendações.'
-              : 'Artista adicionado às recomendações.',
-          );
+          setStatusMessage('Álbum publicado em Recomendações.');
         }
       }
 
-      resetForm();
+      resetSimpleForm();
+      setSimpleModalOpen(false);
     } catch (error) {
       setFormError(
         error instanceof Error
@@ -683,7 +688,6 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   };
 
   const handleDelete = async (item: AdminRecord) => {
-    setFormError(null);
     try {
       if (activeTab === 'artworks') {
         await deleteArtwork(item as ArtworkRecord);
@@ -692,13 +696,13 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       } else {
         await deleteRecommendation(item as RecommendationRecord);
       }
-      if (editingId === item.id) {
-        resetForm();
+      if (artistDraft?.editingId === item.id) {
+        clearArtistDraft();
       }
       setConfirmDeleteId(null);
       setStatusMessage('Item removido.');
     } catch (error) {
-      setFormError(
+      setLoadError(
         error instanceof Error ? error.message : 'Erro ao excluir item.',
       );
     }
@@ -709,14 +713,14 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     const itemB = displayedItems[visibleIndex + delta];
     if (!itemA || !itemB) return;
 
-    const indexA = currentItems.findIndex((x) => x.id === itemA.id);
-    const indexB = currentItems.findIndex((x) => x.id === itemB.id);
+    const indexA = currentCollectionItems.findIndex((x) => x.id === itemA.id);
+    const indexB = currentCollectionItems.findIndex((x) => x.id === itemB.id);
     if (indexA < 0 || indexB < 0) return;
 
     try {
-      await swapItemsOrder(activeTab, currentItems, indexA, indexB);
+      await swapItemsOrder(activeTab, currentCollectionItems, indexA, indexB);
     } catch (error) {
-      setFormError(
+      setLoadError(
         error instanceof Error ? error.message : 'Erro ao reordenar itens.',
       );
     }
@@ -733,7 +737,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           : item.storagePath;
       await togglePublished(activeTab, item.id, nextPublished, storagePaths);
     } catch (error) {
-      setFormError(
+      setLoadError(
         error instanceof Error
           ? error.message
           : 'Erro ao alterar visibilidade.',
@@ -742,11 +746,10 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   };
 
   const previewUrl = filePreviewUrl || (editingId ? imageUrl : null);
-
   const activeSectionMeta =
     SECTION_TABS.find((tab) => tab.id === activeTab) ?? SECTION_TABS[0];
 
-  // 1) Carregando estado de autenticação
+  // 1) Verificando acesso
   if (!authReady) {
     return (
       <section
@@ -781,7 +784,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               </h1>
               <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
                 Acesso exclusivo do artista para subir e organizar artes, fotos
-                e bandas recomendadas.
+                e recomendações.
               </p>
             </div>
 
@@ -816,7 +819,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     );
   }
 
-  // 3) Usuário logado sem permissão de admin
+  // 3) Sem permissão
   if (!isAdmin) {
     return (
       <section
@@ -834,8 +837,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               acesso restrito
             </h1>
             <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-              A conta <span className="text-[var(--page-ink)]">{user.email}</span>{' '}
-              não tem permissão de administrador neste portfólio.
+              A conta{' '}
+              <span className="text-[var(--page-ink)]">{user.email}</span> não
+              tem permissão de administrador neste portfólio.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
               <button
@@ -861,56 +865,91 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     );
   }
 
-  // 4) Painel completo do administrador
+  // 4) Estúdio remodelado: centralizado, limpo e dinâmico
   const counts: Record<PortfolioCollectionName, number> = {
     artworks: artworks.length,
     photos: photos.length,
     recommendations: recommendations.length,
   };
 
+  const addButtonLabel =
+    activeTab === 'artworks'
+      ? 'nova arte'
+      : activeTab === 'photos'
+        ? 'nova foto'
+        : recSubTab === 'artist'
+          ? 'novo artista'
+          : 'novo álbum';
+
+  const handlePrimaryAddClick = () => {
+    if (activeTab === 'recommendations' && recSubTab === 'artist') {
+      openNewArtistWizard();
+    } else {
+      openNewSimpleModal();
+    }
+  };
+
   return (
     <section
       aria-label="Painel de curadoria do portfólio"
-      className="flex w-full max-w-[1080px] flex-col gap-5 pb-12"
+      className="mx-auto flex w-full max-w-[780px] flex-col gap-5 pb-14"
     >
-      {/* Cabeçalho do estúdio */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--page-ink)]/20 pb-3">
+      {/* Cabeçalho centralizado e enxuto */}
+      <header className="flex flex-col items-center gap-3 border-b border-[var(--page-ink)]/18 pb-4 text-center sm:flex-row sm:justify-between sm:text-left">
         <div className="flex flex-col gap-0.5">
           <h1 className="font-sketch text-2xl text-[var(--page-ink)] sm:text-[26px]">
             estúdio / admin
           </h1>
-          <p className="text-xs text-[var(--page-ink-soft)]">
-            {user.email} · alterações refletem em tempo real no site
-          </p>
+          <p className="text-xs text-[var(--page-ink-soft)]">{user.email}</p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() =>
-              onNavigate ? onNavigate(activeSectionMeta.route) : onBackToSite()
-            }
-            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/40 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+            onClick={() => {
+              const leave = () =>
+                onNavigate
+                  ? onNavigate(activeSectionMeta.route)
+                  : onBackToSite();
+              if (hasUnsavedArtistDraft) {
+                setPendingArtistAction(() => () => {
+                  clearArtistDraft();
+                  leave();
+                });
+                return;
+              }
+              leave();
+            }}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/35 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{activeSectionMeta.viewLabel}</span>
           </button>
           <button
             type="button"
-            onClick={signOutUser}
-            className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/40 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
+            onClick={() => {
+              if (hasUnsavedArtistDraft) {
+                setPendingArtistAction(() => () => {
+                  clearArtistDraft();
+                  void signOutUser();
+                });
+                return;
+              }
+              void signOutUser();
+            }}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/35 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
           >
             <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Sair</span>
           </button>
         </div>
-      </div>
+      </header>
 
-      {/* 3 Abas Principais — espelho exato do site */}
+      {/* 3 Abas Principais centralizadas */}
       <div
         role="tablist"
         aria-label="Seções do portfólio"
-        className="flex flex-wrap items-center gap-x-7 gap-y-2"
+        className="flex flex-wrap items-center justify-center gap-x-8 gap-y-2"
       >
         {SECTION_TABS.map((tab) => {
           const isActive = tab.id === activeTab;
@@ -920,8 +959,12 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => handleSwitchTab(tab.id)}
-              className={`font-sketch relative inline-flex min-h-[42px] cursor-pointer items-baseline gap-2 px-1 py-1 text-xl whitespace-nowrap transition-colors ${
+              onClick={() => {
+                setActiveTab(tab.id);
+                setConfirmDeleteId(null);
+                setStatusMessage(null);
+              }}
+              className={`font-sketch relative inline-flex min-h-[42px] cursor-pointer items-baseline gap-2 px-2 py-1 text-xl whitespace-nowrap transition-colors ${
                 isActive
                   ? 'text-[var(--page-ink)]'
                   : 'text-[var(--page-ink-soft)] opacity-60 hover:opacity-100'
@@ -932,8 +975,14 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                 {counts[tab.id]}
               </span>
               {isActive && (
-                <span
+                <motion.span
+                  layoutId="admin-main-tab-bar"
                   aria-hidden="true"
+                  transition={
+                    prefersReducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.18, ease: [0.16, 1, 0.3, 1] }
+                  }
                   className="absolute right-0 bottom-0 left-0 h-[2.5px] bg-[var(--page-accent)]"
                 />
               )}
@@ -942,218 +991,647 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         })}
       </div>
 
+      {/* Barra dinâmica da seção atual: sub-abas (em recomendações) + botão principal */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-y border-[var(--page-ink)]/15 py-3">
+        {activeTab === 'recommendations' ? (
+          <div
+            role="tablist"
+            aria-label="Subseções de recomendações"
+            className="flex items-center gap-2"
+          >
+            {(
+              [
+                {
+                  id: 'artist',
+                  label: 'Artistas',
+                  count: recCounts.artistCount,
+                },
+                { id: 'album', label: 'Álbuns', count: recCounts.albumCount },
+              ] as const
+            ).map((sub) => {
+              const isSelected = recSubTab === sub.id;
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => {
+                    setRecSubTab(sub.id);
+                    setConfirmDeleteId(null);
+                    setStatusMessage(null);
+                  }}
+                  className={`font-sketch inline-flex min-h-[40px] cursor-pointer items-baseline gap-1.5 border px-4 py-1 text-lg whitespace-nowrap transition-colors ${
+                    isSelected
+                      ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                      : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                  }`}
+                >
+                  <span>{sub.label}</span>
+                  <span className="font-sans text-xs tabular-nums opacity-75">
+                    {sub.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="text-xs tabular-nums text-[var(--page-ink-soft)]">
+            {displayedItems.length}{' '}
+            {displayedItems.length === 1 ? 'item cadastrado' : 'itens cadastrados'}
+          </span>
+        )}
+
+        <div className="flex items-center gap-2">
+          {activeTab === 'recommendations' && (
+            <button
+              type="button"
+              onClick={() => setShowListeningConfig((prev) => !prev)}
+              aria-expanded={showListeningConfig}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border px-3 py-1.5 text-xs whitespace-nowrap transition-colors ${
+                showListeningConfig
+                  ? 'border-[var(--page-ink)] bg-[var(--page-hover-tint)] text-[var(--page-ink)]'
+                  : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+              }`}
+            >
+              <Music2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Ouvindo agora</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handlePrimaryAddClick}
+            className="font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1 text-base whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>{addButtonLabel}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Bloco opcional do ListenBrainz — só aparece quando o admin abre */}
+      <AnimatePresence>
+        {activeTab === 'recommendations' && showListeningConfig && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16 }}
+          >
+            <ListeningSettingsPanel />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Banner de rascunho guardado (somente na aba de Artistas, quando o usuário escolheu "Manter") */}
+      {activeTab === 'recommendations' &&
+        recSubTab === 'artist' &&
+        hasUnsavedArtistDraft &&
+        artistDraft &&
+        !artistWizardOpen && (
+          <div className="pr-1.5 pb-1.5">
+            <SketchBox
+              variant="c"
+              crosshatchShadow={false}
+              contentClassName="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-medium text-[var(--page-ink)]">
+                  Rascunho em andamento:{' '}
+                  {artistDraft.artist.trim() || 'artista sem nome'}
+                </p>
+                <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                  Etapa {artistDraft.step + 1} de {ARTIST_WIZARD_STEPS.length} ·{' '}
+                  {ARTIST_WIZARD_STEPS[artistDraft.step]?.shortLabel}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setArtistWizardOpen(true)}
+                  className="font-sketch inline-flex min-h-[36px] cursor-pointer items-center border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-3.5 py-1 text-sm text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                >
+                  continuar
+                </button>
+                <button
+                  type="button"
+                  onClick={clearArtistDraft}
+                  className="inline-flex min-h-[36px] cursor-pointer items-center px-2.5 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
+                >
+                  Descartar
+                </button>
+              </div>
+            </SketchBox>
+          </div>
+        )}
+
+      {/* Avisos globais limpos */}
       {loadError && (
-        <p role="alert" className="text-sm text-[var(--page-accent)]">
+        <p
+          role="alert"
+          className="border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] px-3.5 py-2.5 text-xs text-[var(--page-ink)]"
+        >
           {loadError}
         </p>
       )}
 
-      {activeTab === 'recommendations' && <ListeningSettingsPanel />}
+      {statusMessage && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 px-3.5 py-2.5 text-xs text-[var(--page-ink)]"
+        >
+          <span className="font-medium">{statusMessage}</span>
+          <button
+            type="button"
+            onClick={() =>
+              onNavigate ? onNavigate(activeSectionMeta.route) : onBackToSite()
+            }
+            className="inline-flex cursor-pointer items-center gap-1 font-medium underline underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
+          >
+            <span>{activeSectionMeta.viewLabel}</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
-      {/* Layout em duas colunas: formulário à esquerda + lista ordenada à direita */}
-      <div className="grid grid-cols-1 items-start gap-7 lg:grid-cols-[440px_1fr]">
-        {/* Coluna 1: Formulário */}
+      {/* Lista centralizada e limpa */}
+      {displayedItems.length === 0 ? (
         <div className="pr-2 pb-2">
           <SketchBox
-            variant="a"
-            doubleFrame
-            crosshatchShadow
-            contentClassName="flex flex-col gap-4 p-5 sm:p-6"
+            variant="b"
+            crosshatchShadow={false}
+            contentClassName="flex min-h-[240px] flex-col items-center justify-center gap-3 p-8 text-center"
           >
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-sketch text-lg text-[var(--page-ink)]">
-                {editingId ? 'editar item' : activeSectionMeta.newTitle}
-              </h2>
-              {editingId && (
-                <button
-                  type="button"
-                  onClick={resetForm}
-                  className="cursor-pointer text-xs text-[var(--page-ink-soft)] underline underline-offset-4 hover:text-[var(--page-ink)]"
+            <p className="font-sketch text-xl text-[var(--page-ink)]">
+              {activeTab === 'recommendations'
+                ? recSubTab === 'artist'
+                  ? 'nenhum artista ainda'
+                  : 'nenhum álbum ainda'
+                : 'nenhum item ainda'}
+            </p>
+            <p className="max-w-[340px] text-xs leading-relaxed text-[var(--page-ink-soft)]">
+              {activeTab === 'recommendations' && recSubTab === 'artist'
+                ? 'Cadastre seu primeiro artista passo a passo com capa, links, discos e mídias.'
+                : 'Clique no botão abaixo para publicar o primeiro item nesta seção.'}
+            </p>
+            <button
+              type="button"
+              onClick={handlePrimaryAddClick}
+              className="font-sketch mt-1 inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-1.5 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>{addButtonLabel}</span>
+            </button>
+          </SketchBox>
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {displayedItems.map((item, index) => {
+            let thumbUrl = '';
+            let primaryLabel = '';
+            const secondaryParts: string[] = [
+              String(index + 1).padStart(2, '0'),
+            ];
+
+            if (activeTab === 'artworks') {
+              const art = item as ArtworkRecord;
+              thumbUrl = art.imageUrl;
+              primaryLabel = art.title || art.alt || `Arte ${index + 1}`;
+              secondaryParts.push(`${art.width}×${art.height}`);
+            } else if (activeTab === 'photos') {
+              const ph = item as PhotoRecord;
+              thumbUrl = ph.imageUrl;
+              primaryLabel = ph.caption || ph.alt || `Foto ${index + 1}`;
+              if (ph.location) secondaryParts.push(ph.location);
+              if (ph.date) secondaryParts.push(ph.date);
+            } else {
+              const rec = item as RecommendationRecord;
+              const isAlbum = rec.category === 'album';
+              thumbUrl = rec.coverUrl;
+              primaryLabel = isAlbum
+                ? `${rec.album} — ${rec.artist}`
+                : rec.artist;
+              if (isAlbum) {
+                if (rec.year) secondaryParts.push(rec.year);
+              } else {
+                if (rec.city) secondaryParts.push(rec.city);
+                const discCount = rec.discography?.length ?? 0;
+                if (discCount > 0) {
+                  secondaryParts.push(
+                    `${discCount} ${discCount === 1 ? 'disco' : 'discos'}`,
+                  );
+                }
+              }
+              const mediaCount = rec.bandPhotos?.length ?? 0;
+              if (mediaCount > 0) {
+                secondaryParts.push(
+                  `${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`,
+                );
+              }
+            }
+
+            secondaryParts.push(item.published ? 'publicado' : 'rascunho');
+            const isDeleting = confirmDeleteId === item.id;
+
+            return (
+              <div key={item.id} className="pr-1.5 pb-1.5">
+                <SketchBox
+                  variant={item.variant}
+                  crosshatchShadow={false}
+                  contentClassName="flex flex-wrap items-center gap-3.5 p-3 sm:flex-nowrap"
                 >
-                  Cancelar edição
-                </button>
-              )}
-            </div>
+                  <div className="h-16 w-16 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
+                    <ResolvedAdminImage
+                      src={thumbUrl}
+                      alt={primaryLabel}
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
 
-            <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-              {activeTab === 'recommendations' && (
-                <div className="flex flex-col gap-1.5">
-                  <span className="text-xs text-[var(--page-ink-soft)]">
-                    Exibir em Recomendações na aba:
-                  </span>
-                  <div
-                    role="group"
-                    aria-label="Categoria da recomendação"
-                    className="grid grid-cols-2 gap-2"
-                  >
-                    {(
-                      [
-                        { id: 'artist', label: 'Artistas' },
-                        { id: 'album', label: 'Álbuns' },
-                      ] as const
-                    ).map((opt) => {
-                      const isSelected = recCategory === opt.id;
-                      return (
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium text-[var(--page-ink)]">
+                      {primaryLabel}
+                    </p>
+                    <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--page-ink-soft)]">
+                      {secondaryParts.join(' · ')}
+                    </p>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleReorder(index, -1)}
+                      disabled={index === 0}
+                      aria-label="Mover para cima"
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleReorder(index, 1)}
+                      disabled={index === displayedItems.length - 1}
+                      aria-label="Mover para baixo"
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
+                    >
+                      <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleTogglePublished(item, !item.published)
+                      }
+                      aria-label={
+                        item.published ? 'Ocultar do site' : 'Publicar no site'
+                      }
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
+                    >
+                      {item.published ? (
+                        <Eye className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeTab === 'artworks') {
+                          startEditingArtwork(item as ArtworkRecord);
+                        } else if (activeTab === 'photos') {
+                          startEditingPhoto(item as PhotoRecord);
+                        } else {
+                          const rec = item as RecommendationRecord;
+                          if (rec.category === 'album') {
+                            startEditingAlbum(rec);
+                          } else {
+                            openEditArtistWizard(rec);
+                          }
+                        }
+                      }}
+                      aria-label="Editar item"
+                      className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
+                    >
+                      <Pencil className="h-4 w-4" aria-hidden="true" />
+                    </button>
+
+                    {isDeleting ? (
+                      <div className="flex items-center gap-1 pl-1">
                         <button
-                          key={opt.id}
                           type="button"
-                          onClick={() => setRecCategory(opt.id)}
-                          aria-pressed={isSelected}
-                          className={`font-sketch min-h-[40px] cursor-pointer border px-3 py-1.5 text-base whitespace-nowrap transition-colors ${
-                            isSelected
-                              ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
-                              : 'border-[var(--page-ink)]/35 bg-[var(--page-surface)] text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-                          }`}
+                          onClick={() => void handleDelete(item)}
+                          className="cursor-pointer bg-[var(--page-accent)] px-2.5 py-1 text-xs font-medium text-white"
                         >
-                          {opt.label}
+                          confirmar
                         </button>
-                      );
-                    })}
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="cursor-pointer px-2 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                        >
+                          não
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(item.id)}
+                        aria-label="Excluir item"
+                        className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-accent)]"
+                      >
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
-                </div>
-              )}
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setIsDragging(true);
-                }}
-                onDragLeave={() => setIsDragging(false)}
-                onDrop={handleDrop}
-                onClick={() => fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    fileInputRef.current?.click();
-                  }
-                }}
-                className={`flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-5 text-center transition-colors ${
-                  isDragging
-                    ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
-                    : 'border-[var(--page-ink)]/40 bg-[var(--page-surface-inner)]/40 hover:bg-[var(--page-hover-tint)]'
-                }`}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) void handlePickFile(file);
-                  }}
-                />
-                {previewUrl ? (
-                  <ResolvedAdminImage
-                    src={previewUrl}
-                    alt="Prévia da imagem selecionada"
-                    className="max-h-44 max-w-full object-contain"
-                  />
-                ) : (
-                  <Upload
-                    className="h-6 w-6 text-[var(--page-ink-soft)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <p className="text-xs text-[var(--page-ink)]">
-                  {selectedFile
-                    ? selectedFile.name
-                    : editingId
-                      ? 'Clique ou arraste do computador para trocar a imagem'
-                      : activeTab === 'recommendations'
-                        ? recCategory === 'album'
-                          ? 'Capa do álbum (subir do computador)'
-                          : 'Foto ou capa do artista / banda (subir do computador)'
-                        : 'Clique ou arraste a imagem do computador'}
-                </p>
-                <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
-                  {selectedFile
-                    ? `${dimensions.width} × ${dimensions.height} px · ${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
-                    : 'PNG, JPG, WebP, GIF ou AVIF · até 25 MB'}
-                </p>
+                </SketchBox>
               </div>
+            );
+          })}
+        </div>
+      )}
 
-              {/* Campos específicos: ARTES */}
-              {activeTab === 'artworks' && (
-                <>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Título (opcional)</span>
-                    <input
-                      type="text"
-                      value={title}
-                      onChange={(e) => setTitle(e.target.value)}
-                      maxLength={FIELD_LIMITS.title}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Descrição acessível (alt)</span>
-                    <input
-                      type="text"
-                      value={alt}
-                      onChange={(e) => setAlt(e.target.value)}
-                      maxLength={FIELD_LIMITS.alt}
-                      placeholder="Descreva brevemente a arte"
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
-                </>
-              )}
+      {/* =================================================================== */}
+      {/* MODAL 1: Wizard por etapas exclusivo da aba ARTISTAS                */}
+      {/* =================================================================== */}
+      <AnimatePresence>
+        {artistWizardOpen && artistDraft && (
+          <AdminArtistWizard
+            draft={artistDraft}
+            baseline={artistBaseline}
+            onChangeDraft={(updater) =>
+              setArtistDraft((prev) => (prev ? updater(prev) : prev))
+            }
+            onKeepAndClose={() => {
+              setArtistWizardOpen(false);
+            }}
+            onDiscardAndClose={() => {
+              clearArtistDraft();
+            }}
+            onSaved={(msg) => {
+              clearArtistDraft();
+              setStatusMessage(msg);
+            }}
+          />
+        )}
+      </AnimatePresence>
 
-              {/* Campos específicos: FOTOS */}
-              {activeTab === 'photos' && (
-                <>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Legenda (opcional)</span>
+      {/* Aviso se tentar abrir outro artista enquanto já existe um rascunho guardado */}
+      <AnimatePresence>
+        {pendingArtistAction && (
+          <motion.div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="replace-draft-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setPendingArtistAction(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--page-scrim)] p-4 backdrop-blur-[2px]"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[390px] pr-1.5 pb-1.5"
+            >
+              <SketchBox
+                variant="c"
+                doubleFrame
+                crosshatchShadow
+                className="paper-sheet-grain w-full"
+                contentClassName="flex flex-col gap-4 p-6 text-center"
+              >
+                <h2
+                  id="replace-draft-title"
+                  className="font-sketch text-xl text-[var(--page-ink)]"
+                >
+                  descartar rascunho anterior?
+                </h2>
+                <p className="text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                  Você já tem um rascunho de artista guardado. Deseja manter o
+                  rascunho anterior ou descartá-lo para abrir este outro
+                  artista?
+                </p>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const action = pendingArtistAction;
+                      setPendingArtistAction(null);
+                      action();
+                    }}
+                    className="font-sketch min-h-[42px] cursor-pointer border border-[var(--page-accent)] bg-[var(--page-accent-soft)] px-4 py-1.5 text-base text-[var(--page-ink)] transition-colors hover:bg-[var(--page-accent)] hover:text-white"
+                  >
+                    descartar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPendingArtistAction(null);
+                      setArtistWizardOpen(true);
+                    }}
+                    className="font-sketch min-h-[42px] cursor-pointer border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1.5 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                  >
+                    manter
+                  </button>
+                </div>
+              </SketchBox>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* =================================================================== */}
+      {/* MODAL 2: Editor focado (1 etapa) para ARTES, FOTOS e ÁLBUNS         */}
+      {/* =================================================================== */}
+      <AnimatePresence>
+        {simpleModalOpen && (
+          <motion.div
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingId ? 'Editar item' : `Adicionar ${addButtonLabel}`}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={() => {
+              if (!submitting) setSimpleModalOpen(false);
+            }}
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-scrim)] px-3 py-4 backdrop-blur-[2px] sm:px-5 sm:py-6"
+          >
+            <motion.div
+              initial={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 12, scale: 0.98 }
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                prefersReducedMotion
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 8, scale: 0.98 }
+              }
+              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-[540px] pr-2 pb-2"
+            >
+              <SketchBox
+                variant="a"
+                doubleFrame
+                cornerTicks
+                crosshatchShadow
+                className="paper-sheet-grain w-full"
+                contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden p-5 sm:p-7"
+              >
+                <div className="mb-4 flex shrink-0 items-center justify-between gap-3">
+                  <h2 className="font-sketch text-xl text-[var(--page-ink)] sm:text-2xl">
+                    {editingId ? 'editar item' : addButtonLabel}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!submitting) setSimpleModalOpen(false);
+                    }}
+                    aria-label="Fechar formulário"
+                    className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+                  >
+                    <X className="h-5 w-5" aria-hidden="true" />
+                  </button>
+                </div>
+
+                <form
+                  onSubmit={handleSimpleSubmit}
+                  className="flex flex-1 flex-col gap-3.5 overflow-y-auto pr-1"
+                >
+                  <label
+                    htmlFor={simpleFileInputId}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setIsDragging(true);
+                    }}
+                    onDragLeave={() => setIsDragging(false)}
+                    onDrop={handleDrop}
+                    className={`flex cursor-pointer flex-col items-center justify-center gap-2 border border-dashed px-4 py-5 text-center transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--page-ink)] ${
+                      isDragging
+                        ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
+                        : 'border-[var(--page-ink)]/40 bg-[var(--page-surface-inner)]/40 hover:bg-[var(--page-hover-tint)]'
+                    }`}
+                  >
                     <input
-                      type="text"
-                      value={caption}
-                      onChange={(e) => setCaption(e.target.value)}
-                      maxLength={FIELD_LIMITS.caption}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      id={simpleFileInputId}
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.currentTarget.value = '';
+                        if (file) void handlePickFile(file);
+                      }}
                     />
-                  </label>
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Local (opcional)</span>
-                      <input
-                        type="text"
-                        value={location}
-                        onChange={(e) => setLocation(e.target.value)}
-                        maxLength={FIELD_LIMITS.location}
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    {previewUrl ? (
+                      <ResolvedAdminImage
+                        src={previewUrl}
+                        alt="Prévia da imagem"
+                        className="max-h-44 max-w-full object-contain"
                       />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Data / Ano (opcional)</span>
-                      <input
-                        type="text"
-                        value={date}
-                        onChange={(e) => setDate(e.target.value)}
-                        maxLength={FIELD_LIMITS.date}
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    ) : (
+                      <Upload
+                        className="h-6 w-6 text-[var(--page-ink-soft)]"
+                        aria-hidden="true"
                       />
-                    </label>
-                  </div>
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Descrição acessível (alt)</span>
-                    <input
-                      type="text"
-                      value={alt}
-                      onChange={(e) => setAlt(e.target.value)}
-                      maxLength={FIELD_LIMITS.alt}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
+                    )}
+                    <p className="text-xs text-[var(--page-ink)]">
+                      {selectedFile
+                        ? selectedFile.name
+                        : editingId
+                          ? 'Clique ou arraste para trocar a imagem'
+                          : activeTab === 'recommendations'
+                            ? 'Capa do álbum (subir do computador)'
+                            : 'Clique ou arraste a imagem do computador'}
+                    </p>
+                    <p className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                      {selectedFile
+                        ? `${dimensions.width} × ${dimensions.height} px · ${(selectedFile.size / 1024 / 1024).toFixed(2)} MB`
+                        : 'PNG, JPG, WebP, GIF ou AVIF · até 25 MB'}
+                    </p>
                   </label>
-                </>
-              )}
 
-              {/* Campos específicos: RECOMENDAÇÕES (ARTISTAS OU ÁLBUNS) */}
-              {activeTab === 'recommendations' && (
-                <>
-                  {recCategory === 'album' ? (
+                  {/* ARTES */}
+                  {activeTab === 'artworks' && (
+                    <>
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Título (opcional)</span>
+                        <input
+                          type="text"
+                          value={title}
+                          onChange={(e) => setTitle(e.target.value)}
+                          maxLength={FIELD_LIMITS.title}
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Descrição acessível (alt)</span>
+                        <input
+                          type="text"
+                          value={alt}
+                          onChange={(e) => setAlt(e.target.value)}
+                          maxLength={FIELD_LIMITS.alt}
+                          placeholder="Descreva brevemente a arte"
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {/* FOTOS */}
+                  {activeTab === 'photos' && (
+                    <>
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Legenda (opcional)</span>
+                        <input
+                          type="text"
+                          value={caption}
+                          onChange={(e) => setCaption(e.target.value)}
+                          maxLength={FIELD_LIMITS.caption}
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Local (opcional)</span>
+                          <input
+                            type="text"
+                            value={location}
+                            onChange={(e) => setLocation(e.target.value)}
+                            maxLength={FIELD_LIMITS.location}
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Data / Ano (opcional)</span>
+                          <input
+                            type="text"
+                            value={date}
+                            onChange={(e) => setDate(e.target.value)}
+                            maxLength={FIELD_LIMITS.date}
+                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+                      <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                        <span>Descrição acessível (alt)</span>
+                        <input
+                          type="text"
+                          value={alt}
+                          onChange={(e) => setAlt(e.target.value)}
+                          maxLength={FIELD_LIMITS.alt}
+                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        />
+                      </label>
+                    </>
+                  )}
+
+                  {/* ÁLBUNS */}
+                  {activeTab === 'recommendations' && recSubTab === 'album' && (
                     <>
                       <div className="grid grid-cols-[1fr_84px] gap-3">
                         <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
@@ -1161,8 +1639,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                           <input
                             type="text"
                             required
-                            value={album}
-                            onChange={(e) => setAlbum(e.target.value)}
+                            value={albumName}
+                            onChange={(e) => setAlbumName(e.target.value)}
                             maxLength={FIELD_LIMITS.album}
                             placeholder="Ex: Clube da Esquina"
                             className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
@@ -1172,8 +1650,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                           <span>Ano</span>
                           <input
                             type="text"
-                            value={year}
-                            onChange={(e) => setYear(e.target.value)}
+                            value={albumYear}
+                            onChange={(e) => setAlbumYear(e.target.value)}
                             maxLength={FIELD_LIMITS.year}
                             placeholder="1972"
                             className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
@@ -1186,539 +1664,194 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                         <input
                           type="text"
                           required
-                          value={artist}
-                          onChange={(e) => setArtist(e.target.value)}
+                          value={albumArtist}
+                          onChange={(e) => setAlbumArtist(e.target.value)}
                           maxLength={FIELD_LIMITS.artist}
                           placeholder="Nome do artista ou banda"
                           className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                         />
                       </label>
-                    </>
-                  ) : (
-                    <>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_140px]">
-                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                          <span>Banda / Artista *</span>
-                          <input
-                            type="text"
-                            required
-                            value={artist}
-                            onChange={(e) => setArtist(e.target.value)}
-                            maxLength={FIELD_LIMITS.artist}
-                            placeholder="Nome da banda"
-                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                          <span>Cidade</span>
-                          <input
-                            type="text"
-                            value={city}
-                            onChange={(e) => setCity(e.target.value)}
-                            maxLength={FIELD_LIMITS.city}
-                            placeholder="Ex: São Paulo - SP"
-                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                          />
-                        </label>
-                      </div>
 
-                      <div className="grid grid-cols-[1fr_84px] gap-3">
-                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                          <span>Disco / Lançamento em destaque (opcional)</span>
-                          <input
-                            type="text"
-                            value={album}
-                            onChange={(e) => setAlbum(e.target.value)}
-                            maxLength={FIELD_LIMITS.album}
-                            placeholder="Se vazio, usa o nome da banda"
-                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                          />
-                        </label>
-                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                          <span>Ano</span>
-                          <input
-                            type="text"
-                            value={year}
-                            onChange={(e) => setYear(e.target.value)}
-                            maxLength={FIELD_LIMITS.year}
-                            placeholder="2025"
-                            className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                          />
-                        </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-[var(--page-ink-soft)]">
+                          Nota ({albumRating}/5)
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              onClick={() => setAlbumRating(star)}
+                              aria-label={`Nota ${star} de 5`}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--page-ink)] transition-transform hover:scale-110"
+                            >
+                              <Star
+                                className="h-4.5 w-4.5"
+                                fill={star <= albumRating ? 'currentColor' : 'none'}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                        <span>Integrantes</span>
-                        <input
-                          type="text"
-                          value={members}
-                          onChange={(e) => setMembers(e.target.value)}
-                          maxLength={FIELD_LIMITS.members}
-                          placeholder="Ex: Ana (voz), Pedro (guitarra), Lucas (bateria)"
-                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        <span>Comentário sobre o álbum</span>
+                        <textarea
+                          rows={3}
+                          value={albumNote}
+                          onChange={(e) => setAlbumNote(e.target.value)}
+                          maxLength={FIELD_LIMITS.note}
+                          className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                         />
                       </label>
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Link Spotify</span>
+                          <input
+                            type="text"
+                            inputMode="url"
+                            value={albumSpotifyUrl}
+                            onChange={(e) => setAlbumSpotifyUrl(e.target.value)}
+                            maxLength={FIELD_LIMITS.listenUrl}
+                            placeholder="https://open.spotify.com/..."
+                            className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Link SoundCloud</span>
+                          <input
+                            type="text"
+                            inputMode="url"
+                            value={albumSoundcloudUrl}
+                            onChange={(e) =>
+                              setAlbumSoundcloudUrl(e.target.value)
+                            }
+                            maxLength={FIELD_LIMITS.listenUrl}
+                            placeholder="https://soundcloud.com/..."
+                            className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Instagram (opcional)</span>
+                          <input
+                            type="text"
+                            value={albumInstagramUrl}
+                            onChange={(e) =>
+                              setAlbumInstagramUrl(e.target.value)
+                            }
+                            maxLength={FIELD_LIMITS.listenUrl}
+                            placeholder="@artista ou link"
+                            className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
+                          <span>Outro link p/ ouvir</span>
+                          <input
+                            type="text"
+                            inputMode="url"
+                            value={albumListenUrl}
+                            onChange={(e) => setAlbumListenUrl(e.target.value)}
+                            maxLength={FIELD_LIMITS.listenUrl}
+                            placeholder="Bandcamp, YouTube..."
+                            className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          />
+                        </label>
+                      </div>
+
+                      <LinksListEditor
+                        title="Links extras"
+                        items={albumLinks}
+                        maxItems={FIELD_LIMITS.maxBandLinks}
+                        onChange={setAlbumLinks}
+                      />
+
+                      <MediaPhotosEditor
+                        title="Mídias do álbum (encarte, fotos extras)"
+                        items={albumPhotos}
+                        maxItems={FIELD_LIMITS.maxBandPhotos}
+                        published={published}
+                        syncHint={albumMediaSyncHint}
+                        onChange={handleAlbumPhotosChange}
+                      />
                     </>
                   )}
 
-                  {/* Nota em estrelas */}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--page-ink-soft)]">
-                      Nota ({rating}/5)
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {[1, 2, 3, 4, 5].map((star) => (
+                  {/* Moldura + visibilidade */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs text-[var(--page-ink-soft)]">
+                        Moldura:
+                      </span>
+                      {VARIANTS.map((v) => (
                         <button
-                          key={star}
+                          key={v}
                           type="button"
-                          onClick={() => setRating(star)}
-                          aria-label={`Nota ${star} de 5`}
-                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--page-ink)] transition-transform hover:scale-110"
+                          onClick={() => setVariant(v)}
+                          className={`h-7 w-7 cursor-pointer border text-xs uppercase transition-colors ${
+                            variant === v
+                              ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                              : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                          }`}
                         >
-                          <Star
-                            className="h-4.5 w-4.5"
-                            fill={star <= rating ? 'currentColor' : 'none'}
-                            aria-hidden="true"
-                          />
+                          {v}
                         </button>
                       ))}
                     </div>
-                  </div>
 
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>
-                      {recCategory === 'album'
-                        ? 'Anotação / Comentário sobre o álbum'
-                        : 'Anotação / Comentário sobre a banda'}
-                    </span>
-                    <textarea
-                      rows={3}
-                      value={note}
-                      onChange={(e) => setNote(e.target.value)}
-                      maxLength={FIELD_LIMITS.note}
-                      className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                    />
-                  </label>
-
-                  {/* Links principais */}
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Link Spotify</span>
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
                       <input
-                        type="text"
-                        inputMode="url"
-                        value={spotifyUrl}
-                        onChange={(e) => setSpotifyUrl(e.target.value)}
-                        maxLength={FIELD_LIMITS.listenUrl}
-                        placeholder="https://open.spotify.com/..."
-                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        type="checkbox"
+                        checked={published}
+                        onChange={(e) => setPublished(e.target.checked)}
+                        className="h-4 w-4 accent-[var(--page-ink)]"
                       />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Link SoundCloud</span>
-                      <input
-                        type="text"
-                        inputMode="url"
-                        value={soundcloudUrl}
-                        onChange={(e) => setSoundcloudUrl(e.target.value)}
-                        maxLength={FIELD_LIMITS.listenUrl}
-                        placeholder="https://soundcloud.com/..."
-                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>
-                        {recCategory === 'album'
-                          ? 'Insta do artista (opcional)'
-                          : 'Insta da banda (@ ou link)'}
-                      </span>
-                      <input
-                        type="text"
-                        value={instagramUrl}
-                        onChange={(e) => setInstagramUrl(e.target.value)}
-                        maxLength={FIELD_LIMITS.listenUrl}
-                        placeholder="@banda ou https://instagram.com/..."
-                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                      <span>Outro link p/ ouvir (opcional)</span>
-                      <input
-                        type="text"
-                        inputMode="url"
-                        value={listenUrl}
-                        onChange={(e) => setListenUrl(e.target.value)}
-                        maxLength={FIELD_LIMITS.listenUrl}
-                        placeholder="Bandcamp, YouTube..."
-                        className="min-h-[38px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1.5 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
-                      />
+                      <span>Publicado no site</span>
                     </label>
                   </div>
 
-                  <LinksListEditor
-                    title={
-                      recCategory === 'album'
-                        ? 'Links extras do álbum'
-                        : 'Links extras da banda'
-                    }
-                    items={bandLinks}
-                    maxItems={FIELD_LIMITS.maxBandLinks}
-                    onChange={setBandLinks}
-                  />
-
-                  {recCategory === 'artist' && (
-                    <DiscographyEditor
-                      items={discography}
-                      published={published}
-                      syncHint={discSyncHint}
-                      pendingFlushRef={discographyFlushRef}
-                      onChange={handleDiscographyChange}
-                    />
+                  {uploadProgress !== null && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex justify-between text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                        <span>Enviando arquivo...</span>
+                        <span>{uploadProgress}%</span>
+                      </div>
+                      <progress
+                        value={uploadProgress}
+                        max={100}
+                        aria-label="Progresso do envio"
+                        className="h-1.5 w-full appearance-none overflow-hidden bg-[var(--page-surface-inner)] [&::-moz-progress-bar]:bg-[var(--page-ink)] [&::-webkit-progress-bar]:bg-[var(--page-surface-inner)] [&::-webkit-progress-value]:bg-[var(--page-ink)]"
+                      />
+                    </div>
                   )}
 
-                  <MediaPhotosEditor
-                    title={
-                      recCategory === 'album'
-                        ? 'Mídias do álbum (encarte, fotos extras)'
-                        : 'Mídias da banda (fotos e posters de shows)'
-                    }
-                    items={bandPhotos}
-                    maxItems={FIELD_LIMITS.maxBandPhotos}
-                    published={published}
-                    syncHint={mediaSyncHint}
-                    onChange={handleBandPhotosChange}
-                  />
-                </>
-              )}
-
-              {/* Variante da moldura + visibilidade */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs text-[var(--page-ink-soft)]">
-                    Moldura:
-                  </span>
-                  {VARIANTS.map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setVariant(v)}
-                      className={`h-7 w-7 cursor-pointer border text-xs uppercase transition-colors ${
-                        variant === v
-                          ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
-                          : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-                      }`}
+                  {formError && (
+                    <div
+                      role="alert"
+                      className="border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] p-3 text-xs text-[var(--page-ink)]"
                     >
-                      {v}
-                    </button>
-                  ))}
-                </div>
+                      {formError}
+                    </div>
+                  )}
 
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
-                  <input
-                    type="checkbox"
-                    checked={published}
-                    onChange={(e) => setPublished(e.target.checked)}
-                    className="h-4 w-4 accent-[var(--page-ink)]"
-                  />
-                  <span>Publicado no site</span>
-                </label>
-              </div>
-
-              {/* Barra de progresso do upload */}
-              {uploadProgress !== null && (
-                <div className="flex flex-col gap-1">
-                  <div className="flex justify-between text-[11px] tabular-nums text-[var(--page-ink-soft)]">
-                    <span>Enviando arquivo original...</span>
-                    <span>{uploadProgress}%</span>
-                  </div>
-                  <progress
-                    value={uploadProgress}
-                    max={100}
-                    aria-label="Progresso do envio do arquivo"
-                    className="h-1.5 w-full appearance-none overflow-hidden bg-[var(--page-surface-inner)] [&::-moz-progress-bar]:bg-[var(--page-ink)] [&::-webkit-progress-bar]:bg-[var(--page-surface-inner)] [&::-webkit-progress-value]:bg-[var(--page-ink)]"
-                  />
-                </div>
-              )}
-
-              {formError && (
-                <div
-                  role="alert"
-                  className="border border-[var(--page-accent)]/45 bg-[var(--page-accent-soft)] p-3 text-xs text-[var(--page-ink)]"
-                >
-                  <p>{formError}</p>
-                </div>
-              )}
-
-              {statusMessage && (
-                <div
-                  role="status"
-                  className="flex flex-wrap items-center justify-between gap-2 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 px-3 py-2 text-xs text-[var(--page-ink)]"
-                >
-                  <span className="font-medium">{statusMessage}</span>
                   <button
-                    type="button"
-                    onClick={() =>
-                      onNavigate
-                        ? onNavigate(activeSectionMeta.route)
-                        : onBackToSite()
-                    }
-                    className="inline-flex cursor-pointer items-center gap-1 font-medium underline underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
+                    type="submit"
+                    disabled={submitting}
+                    className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-2 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
                   >
-                    <span>{activeSectionMeta.viewLabel}</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    {submitting
+                      ? 'salvando...'
+                      : editingId
+                        ? 'salvar alterações'
+                        : 'publicar'}
                   </button>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-2 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
-              >
-                {submitting
-                  ? 'salvando...'
-                  : editingId
-                    ? 'salvar alterações'
-                    : 'publicar'}
-              </button>
-            </form>
-          </SketchBox>
-        </div>
-
-        {/* Coluna 2: Lista de itens cadastrados */}
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--page-ink-soft)]">
-            <span>
-              Ordem de exibição na aba{' '}
-              <strong className="font-medium text-[var(--page-ink)]">
-                {activeSectionMeta.label}
-              </strong>
-            </span>
-            <span className="tabular-nums">
-              {displayedItems.length}{' '}
-              {displayedItems.length === 1 ? 'item' : 'itens'}
-            </span>
-          </div>
-
-          {activeTab === 'recommendations' && (
-            <div
-              role="group"
-              aria-label="Filtrar recomendações por tipo"
-              className="flex flex-wrap items-center gap-2 border-b border-[var(--page-ink)]/15 pb-2.5"
-            >
-              {(
-                [
-                  { id: 'all', label: 'Todos', count: recCounts.total },
-                  {
-                    id: 'artist',
-                    label: 'Artistas',
-                    count: recCounts.artistCount,
-                  },
-                  { id: 'album', label: 'Álbuns', count: recCounts.albumCount },
-                ] as const
-              ).map((flt) => {
-                const isSelected = recListFilter === flt.id;
-                return (
-                  <button
-                    key={flt.id}
-                    type="button"
-                    onClick={() => setRecListFilter(flt.id)}
-                    className={`inline-flex min-h-[34px] cursor-pointer items-baseline gap-1.5 border px-3 py-1 text-xs whitespace-nowrap transition-colors ${
-                      isSelected
-                        ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
-                        : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-                    }`}
-                  >
-                    <span>{flt.label}</span>
-                    <span className="tabular-nums opacity-75">{flt.count}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {displayedItems.length === 0 ? (
-            <div className="pr-2 pb-2">
-              <SketchBox
-                variant="b"
-                crosshatchShadow={false}
-                contentClassName="flex min-h-[200px] flex-col items-center justify-center gap-1.5 p-6 text-center"
-              >
-                <p className="font-sketch text-lg text-[var(--page-ink)]">
-                  nenhum item ainda
-                </p>
-                <p className="text-xs text-[var(--page-ink-soft)]">
-                  Use o formulário ao lado para adicionar o primeiro item desta
-                  seção.
-                </p>
+                </form>
               </SketchBox>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-3.5">
-              {displayedItems.map((item, index) => {
-                let thumbUrl = '';
-                let primaryLabel = '';
-                const secondaryParts: string[] = [
-                  String(index + 1).padStart(2, '0'),
-                ];
-
-                if (activeTab === 'artworks') {
-                  const art = item as ArtworkRecord;
-                  thumbUrl = art.imageUrl;
-                  primaryLabel = art.title || art.alt || `Arte ${index + 1}`;
-                  secondaryParts.push(`${art.width}×${art.height}`);
-                } else if (activeTab === 'photos') {
-                  const ph = item as PhotoRecord;
-                  thumbUrl = ph.imageUrl;
-                  primaryLabel = ph.caption || ph.alt || `Foto ${index + 1}`;
-                  secondaryParts.push(`${ph.width}×${ph.height}`);
-                } else {
-                  const band = item as RecommendationRecord;
-                  const isAlbum = band.category === 'album';
-                  thumbUrl = band.coverUrl;
-                  primaryLabel = isAlbum
-                    ? `${band.album} — ${band.artist}`
-                    : band.album && band.album !== band.artist
-                      ? `${band.artist} — ${band.album}`
-                      : band.artist;
-                  secondaryParts.push(isAlbum ? 'álbum' : 'artista');
-                  if (isAlbum && band.year) {
-                    secondaryParts.push(band.year);
-                  } else if (band.city) {
-                    secondaryParts.push(band.city);
-                  }
-                  const discCount = band.discography?.length ?? 0;
-                  if (!isAlbum && discCount > 0) {
-                    secondaryParts.push(
-                      `${discCount} ${discCount === 1 ? 'disco' : 'discos'}`,
-                    );
-                  }
-                  const mediaCount = band.bandPhotos?.length ?? 0;
-                  if (mediaCount > 0) {
-                    secondaryParts.push(
-                      `${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`,
-                    );
-                  }
-                }
-
-                secondaryParts.push(item.published ? 'publicado' : 'rascunho');
-
-                const isDeleting = confirmDeleteId === item.id;
-
-                return (
-                  <div key={item.id} className="pr-1.5 pb-1.5">
-                    <SketchBox
-                      variant={item.variant}
-                      crosshatchShadow={false}
-                      contentClassName="flex flex-wrap items-center gap-3.5 p-3 sm:flex-nowrap"
-                    >
-                      <div className="h-16 w-16 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
-                        <ResolvedAdminImage
-                          src={thumbUrl}
-                          alt={primaryLabel}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-[var(--page-ink)]">
-                          {primaryLabel}
-                        </p>
-                        <p className="mt-0.5 truncate text-xs tabular-nums text-[var(--page-ink-soft)]">
-                          {secondaryParts.join(' · ')}
-                        </p>
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => void handleReorder(index, -1)}
-                          disabled={index === 0}
-                          aria-label="Mover para cima"
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                          <ArrowUp className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleReorder(index, 1)}
-                          disabled={index === displayedItems.length - 1}
-                          aria-label="Mover para baixo"
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
-                        >
-                          <ArrowDown className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleTogglePublished(item, !item.published)
-                          }
-                          aria-label={
-                            item.published ? 'Ocultar do site' : 'Publicar no site'
-                          }
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
-                        >
-                          {item.published ? (
-                            <Eye className="h-4 w-4" aria-hidden="true" />
-                          ) : (
-                            <EyeOff className="h-4 w-4" aria-hidden="true" />
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (activeTab === 'artworks') {
-                              startEditingArtwork(item as ArtworkRecord);
-                            } else if (activeTab === 'photos') {
-                              startEditingPhoto(item as PhotoRecord);
-                            } else {
-                              startEditingRecommendation(
-                                item as RecommendationRecord,
-                              );
-                            }
-                          }}
-                          aria-label="Editar item"
-                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
-                        >
-                          <Pencil className="h-4 w-4" aria-hidden="true" />
-                        </button>
-
-                        {isDeleting ? (
-                          <div className="flex items-center gap-1 pl-1">
-                            <button
-                              type="button"
-                              onClick={() => void handleDelete(item)}
-                              className="cursor-pointer bg-[var(--page-accent)] px-2.5 py-1 text-xs font-medium text-white"
-                            >
-                              confirmar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="cursor-pointer px-2 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
-                            >
-                              não
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(item.id)}
-                            aria-label="Excluir item"
-                            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-accent)]"
-                          >
-                            <Trash2 className="h-4 w-4" aria-hidden="true" />
-                          </button>
-                        )}
-                      </div>
-                    </SketchBox>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }

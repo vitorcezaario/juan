@@ -877,19 +877,45 @@ export async function createRecommendation(
   const id = generateValidId('lp');
   const docPath = `recommendations/${id}`;
 
+  const createPayload: Record<string, unknown> = {
+    category: fields.category,
+    album: fields.album,
+    artist: fields.artist,
+    coverUrl: fields.coverUrl,
+    rating: fields.rating,
+    width: fields.width,
+    height: fields.height,
+    variant: fields.variant,
+    sortOrder: Math.round(fields.sortOrder),
+    published: fields.published,
+    ownerId: user.uid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  if (fields.year) createPayload.year = fields.year;
+  if (fields.city) createPayload.city = fields.city;
+  if (fields.members) createPayload.members = fields.members;
+  if (fields.storagePath) createPayload.storagePath = fields.storagePath;
+  if (fields.note) createPayload.note = fields.note;
+  if (fields.listenUrl) createPayload.listenUrl = fields.listenUrl;
+  if (fields.spotifyUrl) createPayload.spotifyUrl = fields.spotifyUrl;
+  if (fields.soundcloudUrl) createPayload.soundcloudUrl = fields.soundcloudUrl;
+  if (fields.instagramUrl) createPayload.instagramUrl = fields.instagramUrl;
+  if (fields.bandLinks.length > 0) createPayload.bandLinks = fields.bandLinks;
+  if (fields.bandPhotos.length > 0) createPayload.bandPhotos = fields.bandPhotos;
+  if (fields.discography.length > 0) {
+    createPayload.discography = fields.discography;
+  }
+
   try {
-    await setDoc(doc(db, 'recommendations', id), {
-      ...fields,
-      ownerId: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, 'recommendations', id), createPayload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, docPath);
   }
 
   const mediaPaths = collectRecommendationStoragePaths(fields);
-  await Promise.all(
+  await Promise.allSettled(
     mediaPaths.map((path) => syncMediaPublished(path, fields.published)),
   );
   return id;
@@ -914,11 +940,11 @@ export async function updateRecommendation(
 
   const nextPaths = collectRecommendationStoragePaths(fields);
   const nextSet = new Set(nextPaths);
-  await Promise.all(
+  await Promise.allSettled(
     nextPaths.map((path) => syncMediaPublished(path, fields.published)),
   );
   const removedPaths = previousStoragePaths.filter((p) => p && !nextSet.has(p));
-  await Promise.all(
+  await Promise.allSettled(
     removedPaths.map((path) => deleteStoredImageIfPresent(path)),
   );
 }

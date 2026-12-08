@@ -127,6 +127,12 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         setAuthError(
           'O navegador bloqueou o popup de login. Permita popups para este site e tente novamente.',
         );
+      } else if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'este domínio';
+        setAuthError(
+          `Domínio "${host}" ainda não está autorizado no Firebase. Adicione-o em Firebase Console > Authentication > Settings > Authorized domains.`,
+        );
       } else {
         setAuthError('Não foi possível entrar com o Google agora. Tente novamente.');
       }

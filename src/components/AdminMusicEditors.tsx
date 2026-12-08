@@ -1,4 +1,5 @@
 import {
+  useId,
   useRef,
   useState,
   type DragEvent,
@@ -165,6 +166,7 @@ export function MediaPhotosEditor({
   maxItems,
   published,
   syncHint,
+  onUploadingChange,
   onChange,
 }: {
   title: string;
@@ -172,8 +174,10 @@ export function MediaPhotosEditor({
   maxItems: number;
   published: boolean;
   syncHint?: string | null;
+  onUploadingChange?: (uploading: boolean) => void;
   onChange: (next: MediaPhotoItem[], removedStoragePath?: string) => void;
 }) {
+  const inputId = useId();
   const [caption, setCaption] = useState('');
   const [uploadingCount, setUploadingCount] = useState<{
     current: number;
@@ -199,59 +203,64 @@ export function MediaPhotosEditor({
     const baseCaption = caption.trim().slice(0, FIELD_LIMITS.caption);
     let workingItems = [...items];
     const errors: string[] = [];
+    onUploadingChange?.(true);
 
-    for (let idx = 0; idx < batch.length; idx++) {
-      const file = batch[idx];
-      setUploadingCount({ current: idx + 1, total: batch.length });
+    try {
+      for (let idx = 0; idx < batch.length; idx++) {
+        const file = batch[idx];
+        setUploadingCount({ current: idx + 1, total: batch.length });
 
-      const validationErr = validateImageFile(file);
-      if (validationErr) {
-        errors.push(`${file.name}: ${validationErr}`);
-        continue;
+        const validationErr = validateImageFile(file);
+        if (validationErr) {
+          errors.push(`${file.name}: ${validationErr}`);
+          continue;
+        }
+
+        try {
+          const uploaded = await uploadPortfolioImage(file, published);
+          workingItems = [
+            ...workingItems,
+            {
+              imageUrl: uploaded.url,
+              storagePath: uploaded.storagePath,
+              caption: batch.length === 1 ? baseCaption : '',
+            },
+          ];
+        } catch (err) {
+          errors.push(
+            `${file.name}: ${err instanceof Error ? err.message : 'Erro ao enviar imagem.'}`,
+          );
+        }
       }
 
-      try {
-        const uploaded = await uploadPortfolioImage(file, published);
-        workingItems = [
-          ...workingItems,
-          {
-            imageUrl: uploaded.url,
-            storagePath: uploaded.storagePath,
-            caption: batch.length === 1 ? baseCaption : '',
-          },
-        ];
-      } catch (err) {
+      if (workingItems.length > items.length) {
+        onChange(workingItems);
+      }
+
+      if (batch.length === 1 && errors.length === 0) {
+        setCaption('');
+      }
+      if (skippedForLimit > 0) {
         errors.push(
-          `${file.name}: ${err instanceof Error ? err.message : 'Erro ao enviar imagem.'}`,
+          `${skippedForLimit} arquivo(s) ignorado(s) pelo limite máximo de ${maxItems} mídias.`,
         );
       }
-    }
-
-    if (workingItems.length > items.length) {
-      onChange(workingItems);
-    }
-
-    setUploadingCount(null);
-    if (batch.length === 1 && errors.length === 0) {
-      setCaption('');
-    }
-    if (inputRef.current) {
-      inputRef.current.value = '';
-    }
-    if (skippedForLimit > 0) {
-      errors.push(
-        `${skippedForLimit} arquivo(s) ignorado(s) pelo limite máximo de ${maxItems} mídias.`,
-      );
-    }
-    if (errors.length > 0) {
-      setError(errors.join(' '));
+      if (errors.length > 0) {
+        setError(errors.join(' '));
+      }
+    } finally {
+      setUploadingCount(null);
+      onUploadingChange?.(false);
+      if (inputRef.current) {
+        inputRef.current.value = '';
+      }
     }
   };
 
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+  const handleDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setIsDragging(false);
-    if (event.dataTransfer.files?.length) {
+    if (!uploading && event.dataTransfer.files?.length) {
       void handleFilesUpload(event.dataTransfer.files);
     }
   };
@@ -315,39 +324,33 @@ export function MediaPhotosEditor({
             className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
           />
 
-          <div
+          <label
+            htmlFor={inputId}
             onDragOver={(e) => {
               e.preventDefault();
-              setIsDragging(true);
+              if (!uploading) setIsDragging(true);
             }}
             onDragLeave={() => setIsDragging(false)}
             onDrop={handleDrop}
-            onClick={() => {
-              if (!uploading) inputRef.current?.click();
-            }}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if ((e.key === 'Enter' || e.key === ' ') && !uploading) {
-                e.preventDefault();
-                inputRef.current?.click();
-              }
-            }}
-            className={`flex cursor-pointer flex-col items-center justify-center gap-1 border border-dashed px-3 py-3 text-center transition-colors ${
+            className={`flex cursor-pointer flex-col items-center justify-center gap-1 border border-dashed px-3 py-3 text-center transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--page-ink)] ${
               isDragging
                 ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]'
                 : 'border-[var(--page-ink)]/40 bg-[var(--page-surface)] hover:bg-[var(--page-hover-tint)]'
             } ${uploading ? 'pointer-events-none opacity-60' : ''}`}
           >
             <input
+              id={inputId}
               ref={inputRef}
               type="file"
               accept="image/*"
               multiple
-              className="hidden"
+              disabled={uploading}
+              className="sr-only"
               onChange={(e) => {
-                if (e.target.files?.length) {
-                  void handleFilesUpload(e.target.files);
+                const picked = e.target.files ? Array.from(e.target.files) : [];
+                e.currentTarget.value = '';
+                if (picked.length > 0) {
+                  void handleFilesUpload(picked);
                 }
               }}
             />
@@ -362,7 +365,7 @@ export function MediaPhotosEditor({
             <span className="text-[11px] text-[var(--page-ink-soft)]">
               Clique ou arraste (pode selecionar várias de uma vez)
             </span>
-          </div>
+          </label>
         </div>
       )}
 
@@ -386,12 +389,14 @@ export function DiscographyEditor({
   published,
   syncHint,
   pendingFlushRef,
+  onUploadingChange,
   onChange,
 }: {
   items: DiscographyItem[];
   published: boolean;
   syncHint?: string | null;
   pendingFlushRef?: MutableRefObject<(() => DiscographyItem | null) | null>;
+  onUploadingChange?: (uploading: boolean) => void;
   onChange: (next: DiscographyItem[], removedStoragePath?: string) => void;
 }) {
   const [title, setTitle] = useState('');
@@ -436,6 +441,7 @@ export function DiscographyEditor({
       return;
     }
     setUploading(true);
+    onUploadingChange?.(true);
     try {
       const uploaded = await uploadPortfolioImage(file, published);
       setCoverUrl(uploaded.url);
@@ -457,6 +463,7 @@ export function DiscographyEditor({
       );
     } finally {
       setUploading(false);
+      onUploadingChange?.(false);
     }
   };
 
@@ -591,6 +598,7 @@ export function DiscographyEditor({
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];
+                e.currentTarget.value = '';
                 if (file) void handleCoverUpload(file);
               }}
             />
