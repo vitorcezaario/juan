@@ -244,9 +244,9 @@ export async function createAdminSession(username: string): Promise<{
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenHash = hashSessionToken(token);
 
-  await db.execute('DELETE FROM admin_sessions WHERE expires_at <= $1', [now]);
+  await db.execute('DELETE FROM fr0ggy_admin_sessions WHERE expires_at <= $1', [now]);
   await db.execute(
-    `INSERT INTO admin_sessions (token_hash, username, expires_at, created_at)
+    `INSERT INTO fr0ggy_admin_sessions (token_hash, username, expires_at, created_at)
      VALUES ($1, $2, $3, $4)`,
     [tokenHash, username, expiresAt, now],
   );
@@ -268,14 +268,14 @@ export async function verifySessionToken(
   const db = await getDb();
   const tokenHash = hashSessionToken(token);
   const row = await db.queryOne<{ username: string; expires_at: number | string }>(
-    'SELECT username, expires_at FROM admin_sessions WHERE token_hash = $1',
+    'SELECT username, expires_at FROM fr0ggy_admin_sessions WHERE token_hash = $1',
     [tokenHash],
   );
   if (!row) return null;
 
   const expiresAt = Number(row.expires_at);
   if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
-    await db.execute('DELETE FROM admin_sessions WHERE token_hash = $1', [
+    await db.execute('DELETE FROM fr0ggy_admin_sessions WHERE token_hash = $1', [
       tokenHash,
     ]);
     return null;
@@ -288,7 +288,7 @@ export async function revokeSessionToken(token: string | null): Promise<void> {
   if (!token) return;
   const db = await getDb();
   const tokenHash = hashSessionToken(token);
-  await db.execute('DELETE FROM admin_sessions WHERE token_hash = $1', [
+  await db.execute('DELETE FROM fr0ggy_admin_sessions WHERE token_hash = $1', [
     tokenHash,
   ]);
 }

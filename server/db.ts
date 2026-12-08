@@ -35,13 +35,13 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
   )`,
-  `CREATE TABLE IF NOT EXISTS admin_sessions (
+  `CREATE TABLE IF NOT EXISTS fr0ggy_admin_sessions (
     token_hash TEXT PRIMARY KEY,
     username TEXT NOT NULL,
     expires_at BIGINT NOT NULL,
     created_at BIGINT NOT NULL
   )`,
-  `CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions (expires_at)`,
+  `CREATE INDEX IF NOT EXISTS idx_fr0ggy_admin_sessions_expires ON fr0ggy_admin_sessions (expires_at)`,
   `CREATE TABLE IF NOT EXISTS artworks (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL DEFAULT '',
@@ -112,7 +112,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
   )`,
-  `CREATE TABLE IF NOT EXISTS site_settings (
+  `CREATE TABLE IF NOT EXISTS fr0ggy_site_settings (
     id TEXT PRIMARY KEY,
     listenbrainz_username TEXT NOT NULL DEFAULT '',
     updated_at BIGINT NOT NULL

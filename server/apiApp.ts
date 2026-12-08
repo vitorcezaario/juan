@@ -410,7 +410,7 @@ export function createApiRouter(): Router {
     try {
       const db = await getDb();
       const row = await db.queryOne<{ listenbrainz_username: string }>(
-        'SELECT listenbrainz_username FROM site_settings WHERE id = $1',
+        'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
         ['listening'],
       );
       res.setHeader('Cache-Control', 'no-cache');
@@ -436,7 +436,7 @@ export function createApiRouter(): Router {
       const db = await getDb();
       const now = Date.now();
       await db.execute(
-        `INSERT INTO site_settings (id, listenbrainz_username, updated_at)
+        `INSERT INTO fr0ggy_site_settings (id, listenbrainz_username, updated_at)
          VALUES ($1, $2, $3)
          ON CONFLICT (id) DO UPDATE SET
            listenbrainz_username = EXCLUDED.listenbrainz_username,
