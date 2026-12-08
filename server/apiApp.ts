@@ -1,0 +1,1109 @@
+import express, { type Express, type Router } from 'express';
+import {
+  checkAuthRateLimit,
+  claimInitialAdminPassword,
+  clearAuthRateLimit,
+  createAdminSession,
+  extractBearerToken,
+  getAuthStatus,
+  requireAdminAuth,
+  revokeSessionToken,
+  verifyAdminCredentials,
+  verifySessionToken,
+  type AuthenticatedRequest,
+} from './auth.ts';
+import { getDb } from './db.ts';
+import { fetchLatestListenBrainzTrack } from './listenbrainz.ts';
+import {
+  clampDimension,
+  clampSortOrder,
+  clampString,
+  generateId,
+  isValidId,
+  safeJsonParseArray,
+  sanitizeDiscographyList,
+  sanitizeLinkList,
+  sanitizeMediaList,
+  sanitizeVariant,
+  SERVER_LIMITS,
+  validateImageUrl,
+  validateListenBrainzUsername,
+  validateMediaUploadPayload,
+  validateOptionalHttpsUrl,
+  type SanitizedDiscItem,
+  type SanitizedLink,
+  type SanitizedMediaPhoto,
+} from './validators.ts';
+
+function toBool(value: unknown): boolean {
+  return value === true || value === 1 || value === '1';
+}
+
+function mapArtworkRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    title: String(row.title ?? ''),
+    alt: String(row.alt ?? ''),
+    imageUrl: String(row.image_url ?? ''),
+    storagePath: String(row.storage_path ?? ''),
+    width: Number(row.width ?? 1200),
+    height: Number(row.height ?? 1200),
+    variant: sanitizeVariant(row.variant),
+    sortOrder: Number(row.sort_order ?? 10),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
+}
+
+function mapPhotoRow(row: Record<string, unknown>) {
+  return {
+    id: String(row.id),
+    caption: String(row.caption ?? ''),
+    location: String(row.location ?? ''),
+    date: String(row.date ?? ''),
+    alt: String(row.alt ?? ''),
+    imageUrl: String(row.image_url ?? ''),
+    storagePath: String(row.storage_path ?? ''),
+    width: Number(row.width ?? 1200),
+    height: Number(row.height ?? 1200),
+    variant: sanitizeVariant(row.variant),
+    sortOrder: Number(row.sort_order ?? 10),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
+}
+
+function mapRecommendationRow(row: Record<string, unknown>) {
+  const category = row.category === 'album' ? 'album' : 'artist';
+  return {
+    id: String(row.id),
+    category,
+    album: String(row.album ?? ''),
+    artist: String(row.artist ?? ''),
+    year: String(row.year ?? ''),
+    city: String(row.city ?? ''),
+    members: String(row.members ?? ''),
+    coverUrl: String(row.cover_url ?? ''),
+    storagePath: String(row.storage_path ?? ''),
+    rating: Math.max(1, Math.min(5, Math.round(Number(row.rating ?? 5)))),
+    note: String(row.note ?? ''),
+    listenUrl: String(row.listen_url ?? ''),
+    spotifyUrl: String(row.spotify_url ?? ''),
+    soundcloudUrl: String(row.soundcloud_url ?? ''),
+    instagramUrl: String(row.instagram_url ?? ''),
+    bandLinks: safeJsonParseArray<SanitizedLink>(row.band_links_json),
+    bandPhotos: safeJsonParseArray<SanitizedMediaPhoto>(row.band_photos_json),
+    discography: safeJsonParseArray<SanitizedDiscItem>(row.discography_json),
+    width: Number(row.width ?? 1200),
+    height: Number(row.height ?? 1200),
+    variant: sanitizeVariant(row.variant),
+    sortOrder: Number(row.sort_order ?? 10),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+  };
+}
+
+function parseArtworkBody(body: unknown) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false as const, error: 'Dados da arte inválidos.' };
+  }
+  const rec = body as Record<string, unknown>;
+  const imageUrl = validateImageUrl(rec.imageUrl);
+  if (!imageUrl) {
+    return { ok: false as const, error: 'Imagem inválida ou ausente.' };
+  }
+  const title = clampString(rec.title, SERVER_LIMITS.title);
+  const alt = clampString(rec.alt, SERVER_LIMITS.alt) || title || 'Arte do mural';
+  return {
+    ok: true as const,
+    data: {
+      title,
+      alt,
+      imageUrl,
+      storagePath: clampString(rec.storagePath, SERVER_LIMITS.storagePath),
+      width: clampDimension(rec.width),
+      height: clampDimension(rec.height),
+      variant: sanitizeVariant(rec.variant),
+      sortOrder: clampSortOrder(rec.sortOrder),
+      published: Boolean(rec.published),
+    },
+  };
+}
+
+function parsePhotoBody(body: unknown) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false as const, error: 'Dados da foto inválidos.' };
+  }
+  const rec = body as Record<string, unknown>;
+  const imageUrl = validateImageUrl(rec.imageUrl);
+  if (!imageUrl) {
+    return { ok: false as const, error: 'Imagem inválida ou ausente.' };
+  }
+  const caption = clampString(rec.caption, SERVER_LIMITS.caption);
+  const alt =
+    clampString(rec.alt, SERVER_LIMITS.alt) || caption || 'Fotografia da galeria';
+  return {
+    ok: true as const,
+    data: {
+      caption,
+      location: clampString(rec.location, SERVER_LIMITS.location),
+      date: clampString(rec.date, SERVER_LIMITS.date),
+      alt,
+      imageUrl,
+      storagePath: clampString(rec.storagePath, SERVER_LIMITS.storagePath),
+      width: clampDimension(rec.width),
+      height: clampDimension(rec.height),
+      variant: sanitizeVariant(rec.variant),
+      sortOrder: clampSortOrder(rec.sortOrder),
+      published: Boolean(rec.published),
+    },
+  };
+}
+
+function parseRecommendationBody(body: unknown) {
+  if (!body || typeof body !== 'object') {
+    return { ok: false as const, error: 'Dados da recomendação inválidos.' };
+  }
+  const rec = body as Record<string, unknown>;
+  const category = rec.category === 'album' ? 'album' : 'artist';
+  const artist = clampString(rec.artist, SERVER_LIMITS.artist);
+  if (!artist) {
+    return { ok: false as const, error: 'Informe o nome da banda ou artista.' };
+  }
+  const rawAlbum = clampString(rec.album, SERVER_LIMITS.album);
+  if (category === 'album' && !rawAlbum) {
+    return { ok: false as const, error: 'Informe o nome do álbum.' };
+  }
+  const album = rawAlbum || artist;
+  const coverUrl = validateImageUrl(rec.coverUrl);
+  if (!coverUrl) {
+    return { ok: false as const, error: 'Capa inválida ou ausente.' };
+  }
+
+  const listenUrl = validateOptionalHttpsUrl(rec.listenUrl);
+  const spotifyUrl = validateOptionalHttpsUrl(rec.spotifyUrl);
+  const soundcloudUrl = validateOptionalHttpsUrl(rec.soundcloudUrl);
+  const instagramUrl = validateOptionalHttpsUrl(rec.instagramUrl);
+  if (
+    listenUrl === null ||
+    spotifyUrl === null ||
+    soundcloudUrl === null ||
+    instagramUrl === null
+  ) {
+    return {
+      ok: false as const,
+      error: 'Todos os links externos precisam começar com https://.',
+    };
+  }
+
+  const ratingNum = typeof rec.rating === 'number' ? rec.rating : Number(rec.rating);
+  const rating = Math.max(
+    1,
+    Math.min(5, Math.round(Number.isFinite(ratingNum) ? ratingNum : 5)),
+  );
+
+  return {
+    ok: true as const,
+    data: {
+      category,
+      album,
+      artist,
+      year: clampString(rec.year, SERVER_LIMITS.year),
+      city: clampString(rec.city, SERVER_LIMITS.city),
+      members: clampString(rec.members, SERVER_LIMITS.members),
+      coverUrl,
+      storagePath: clampString(rec.storagePath, SERVER_LIMITS.storagePath),
+      rating,
+      note: clampString(rec.note, SERVER_LIMITS.note),
+      listenUrl,
+      spotifyUrl,
+      soundcloudUrl,
+      instagramUrl,
+      bandLinks: sanitizeLinkList(rec.bandLinks),
+      bandPhotos: sanitizeMediaList(rec.bandPhotos),
+      discography: sanitizeDiscographyList(rec.discography),
+      width: clampDimension(rec.width),
+      height: clampDimension(rec.height),
+      variant: sanitizeVariant(rec.variant),
+      sortOrder: clampSortOrder(rec.sortOrder),
+      published: Boolean(rec.published),
+    },
+  };
+}
+
+export function createApiRouter(): Router {
+  const router = express.Router();
+
+  router.use(express.json({ limit: '2mb' }));
+
+  // ===========================================================================
+  // Autenticação administrativa (scrypt + sessões Bearer no SQL)
+  // ===========================================================================
+  router.get('/auth/status', async (req, res) => {
+    try {
+      const status = await getAuthStatus();
+      const token = extractBearerToken(req);
+      const session = await verifySessionToken(token);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        configured: status.configured,
+        mode: status.mode,
+        usernameHint: status.usernameHint,
+        authenticated: Boolean(session),
+        username: session?.username ?? null,
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao consultar status de autenticação.' });
+    }
+  });
+
+  router.post('/auth/setup', async (req, res) => {
+    try {
+      const limit = checkAuthRateLimit(req);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const username = typeof body.username === 'string' ? body.username : 'admin';
+      const password = typeof body.password === 'string' ? body.password : '';
+
+      const result = await claimInitialAdminPassword(username, password);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+
+      clearAuthRateLimit(req);
+      const session = await createAdminSession(result.username);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        token: session.token,
+        username: session.username,
+        expiresAt: session.expiresAt,
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao configurar senha de administrador.' });
+    }
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    try {
+      const limit = checkAuthRateLimit(req);
+      if (!limit.allowed) {
+        res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Muitas tentativas de login. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const username = typeof body.username === 'string' ? body.username : undefined;
+      const password = typeof body.password === 'string' ? body.password : '';
+
+      const verified = await verifyAdminCredentials(username, password);
+      if (!verified.ok) {
+        res.status(401).json({ error: verified.error });
+        return;
+      }
+
+      clearAuthRateLimit(req);
+      const session = await createAdminSession(verified.username);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        token: session.token,
+        username: session.username,
+        expiresAt: session.expiresAt,
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao autenticar administrador.' });
+    }
+  });
+
+  router.post('/auth/logout', async (req, res) => {
+    try {
+      const token = extractBearerToken(req);
+      await revokeSessionToken(token);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao encerrar sessão.' });
+    }
+  });
+
+  // ===========================================================================
+  // ListenBrainz (público)
+  // ===========================================================================
+  router.get('/listenbrainz/recent', async (req, res) => {
+    const rawUser = req.query.user;
+    const requestedUsername =
+      typeof rawUser === 'string'
+        ? rawUser
+        : Array.isArray(rawUser) && typeof rawUser[0] === 'string'
+          ? rawUser[0]
+          : undefined;
+    const result = await fetchLatestListenBrainzTrack(requestedUsername);
+    res.setHeader(
+      'Cache-Control',
+      result.status === 200 && result.body.configured
+        ? 'public, max-age=25, stale-while-revalidate=60'
+        : 'no-store',
+    );
+    res.status(result.status).json(result.body);
+  });
+
+  // ===========================================================================
+  // Configurações públicas de escuta
+  // ===========================================================================
+  router.get('/settings/listening', async (_req, res) => {
+    try {
+      const db = await getDb();
+      const row = await db.queryOne<{ listenbrainz_username: string }>(
+        'SELECT listenbrainz_username FROM site_settings WHERE id = $1',
+        ['listening'],
+      );
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({
+        listenbrainzUsername: row?.listenbrainz_username ?? '',
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar configurações de escuta.' });
+    }
+  });
+
+  router.put('/settings/listening', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const normalized = validateListenBrainzUsername(body.listenbrainzUsername);
+      if (normalized === null) {
+        res.status(400).json({
+          error:
+            'Usuário inválido. Use apenas letras, números, ponto, traço ou sublinhado.',
+        });
+        return;
+      }
+      const db = await getDb();
+      const now = Date.now();
+      await db.execute(
+        `INSERT INTO site_settings (id, listenbrainz_username, updated_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (id) DO UPDATE SET
+           listenbrainz_username = EXCLUDED.listenbrainz_username,
+           updated_at = EXCLUDED.updated_at`,
+        ['listening', normalized, now],
+      );
+      res.json({ listenbrainzUsername: normalized });
+    } catch {
+      res.status(500).json({ error: 'Erro ao salvar configurações de escuta.' });
+    }
+  });
+
+  // ===========================================================================
+  // Mídia (upload / resolução segura / publicação / remoção)
+  // ===========================================================================
+  router.get('/media/:id', async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID de mídia inválido.' });
+        return;
+      }
+      const db = await getDb();
+      const row = await db.queryOne<{
+        data_url: string;
+        mime_type: string;
+        width: number;
+        height: number;
+        published: number;
+      }>(
+        'SELECT data_url, mime_type, width, height, published FROM media_assets WHERE id = $1',
+        [id],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Mídia não encontrada.' });
+        return;
+      }
+      if (!toBool(row.published)) {
+        const session = await verifySessionToken(extractBearerToken(req));
+        if (!session) {
+          res.status(404).json({ error: 'Mídia não encontrada.' });
+          return;
+        }
+      }
+      res.setHeader(
+        'Cache-Control',
+        toBool(row.published) ? 'public, max-age=3600' : 'no-store',
+      );
+      res.json({
+        id,
+        dataUrl: row.data_url,
+        mimeType: row.mime_type,
+        width: Number(row.width),
+        height: Number(row.height),
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar mídia.' });
+    }
+  });
+
+  router.post('/media', requireAdminAuth, async (req, res) => {
+    try {
+      const parsed = validateMediaUploadPayload(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const id = generateId('med');
+      const now = Date.now();
+      await db.execute(
+        `INSERT INTO media_assets (id, data_url, mime_type, width, height, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          parsed.dataUrl,
+          parsed.mimeType,
+          parsed.width,
+          parsed.height,
+          parsed.published ? 1 : 0,
+          now,
+          now,
+        ],
+      );
+      res.status(201).json({
+        id,
+        url: `media://${id}`,
+        storagePath: `media/${id}`,
+        width: parsed.width,
+        height: parsed.height,
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao salvar imagem no banco de dados.' });
+    }
+  });
+
+  router.patch('/media/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID de mídia inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const published = Boolean(body.published);
+      const db = await getDb();
+      await db.execute(
+        'UPDATE media_assets SET published = $1, updated_at = $2 WHERE id = $3',
+        [published ? 1 : 0, Date.now(), id],
+      );
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar visibilidade da mídia.' });
+    }
+  });
+
+  router.delete('/media/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID de mídia inválido.' });
+        return;
+      }
+      const db = await getDb();
+      await db.execute('DELETE FROM media_assets WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao remover mídia.' });
+    }
+  });
+
+  // ===========================================================================
+  // Artes (público + admin CRUD)
+  // ===========================================================================
+  router.get('/artworks', async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({ items: rows.map(mapArtworkRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar artes.' });
+    }
+  });
+
+  router.get('/admin/artworks', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items: rows.map(mapArtworkRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar artes no painel.' });
+    }
+  });
+
+  router.post('/artworks', requireAdminAuth, async (req, res) => {
+    try {
+      const parsed = parseArtworkBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const id = generateId('art');
+      const now = Date.now();
+      const d = parsed.data;
+      await db.execute(
+        `INSERT INTO artworks
+          (id, title, alt, image_url, storage_path, width, height, variant, sort_order, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+        [
+          id,
+          d.title,
+          d.alt,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          now,
+          now,
+        ],
+      );
+      res.status(201).json({ id });
+    } catch {
+      res.status(500).json({ error: 'Erro ao salvar arte no banco de dados.' });
+    }
+  });
+
+  router.put('/artworks/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const parsed = parseArtworkBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const d = parsed.data;
+      const result = await db.execute(
+        `UPDATE artworks
+         SET title = $1, alt = $2, image_url = $3, storage_path = $4,
+             width = $5, height = $6, variant = $7, sort_order = $8,
+             published = $9, updated_at = $10
+         WHERE id = $11`,
+        [
+          d.title,
+          d.alt,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          Date.now(),
+          id,
+        ],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Arte não encontrada.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar arte.' });
+    }
+  });
+
+  router.patch('/artworks/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const db = await getDb();
+      if (typeof body.published === 'boolean') {
+        await db.execute(
+          'UPDATE artworks SET published = $1, updated_at = $2 WHERE id = $3',
+          [body.published ? 1 : 0, Date.now(), id],
+        );
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar visibilidade da arte.' });
+    }
+  });
+
+  router.post('/artworks/reorder', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const order = Array.isArray(body.order) ? body.order : [];
+      const db = await getDb();
+      const now = Date.now();
+      await db.transaction(async (tx) => {
+        for (const entry of order) {
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as Record<string, unknown>;
+          if (!isValidId(rec.id)) continue;
+          const sortOrder = clampSortOrder(rec.sortOrder);
+          await tx.execute(
+            'UPDATE artworks SET sort_order = $1, updated_at = $2 WHERE id = $3',
+            [sortOrder, now, rec.id],
+          );
+        }
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao reordenar artes.' });
+    }
+  });
+
+  router.delete('/artworks/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const db = await getDb();
+      await db.execute('DELETE FROM artworks WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao excluir arte.' });
+    }
+  });
+
+  // ===========================================================================
+  // Fotos (público + admin CRUD)
+  // ===========================================================================
+  router.get('/photos', async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({ items: rows.map(mapPhotoRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar fotos.' });
+    }
+  });
+
+  router.get('/admin/photos', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items: rows.map(mapPhotoRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar fotos no painel.' });
+    }
+  });
+
+  router.post('/photos', requireAdminAuth, async (req, res) => {
+    try {
+      const parsed = parsePhotoBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const id = generateId('foto');
+      const now = Date.now();
+      const d = parsed.data;
+      await db.execute(
+        `INSERT INTO photos
+          (id, caption, location, date, alt, image_url, storage_path, width, height, variant, sort_order, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+        [
+          id,
+          d.caption,
+          d.location,
+          d.date,
+          d.alt,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          now,
+          now,
+        ],
+      );
+      res.status(201).json({ id });
+    } catch {
+      res.status(500).json({ error: 'Erro ao salvar foto no banco de dados.' });
+    }
+  });
+
+  router.put('/photos/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const parsed = parsePhotoBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const d = parsed.data;
+      const result = await db.execute(
+        `UPDATE photos
+         SET caption = $1, location = $2, date = $3, alt = $4, image_url = $5,
+             storage_path = $6, width = $7, height = $8, variant = $9,
+             sort_order = $10, published = $11, updated_at = $12
+         WHERE id = $13`,
+        [
+          d.caption,
+          d.location,
+          d.date,
+          d.alt,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          Date.now(),
+          id,
+        ],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Foto não encontrada.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar foto.' });
+    }
+  });
+
+  router.patch('/photos/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const db = await getDb();
+      if (typeof body.published === 'boolean') {
+        await db.execute(
+          'UPDATE photos SET published = $1, updated_at = $2 WHERE id = $3',
+          [body.published ? 1 : 0, Date.now(), id],
+        );
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar visibilidade da foto.' });
+    }
+  });
+
+  router.post('/photos/reorder', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const order = Array.isArray(body.order) ? body.order : [];
+      const db = await getDb();
+      const now = Date.now();
+      await db.transaction(async (tx) => {
+        for (const entry of order) {
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as Record<string, unknown>;
+          if (!isValidId(rec.id)) continue;
+          const sortOrder = clampSortOrder(rec.sortOrder);
+          await tx.execute(
+            'UPDATE photos SET sort_order = $1, updated_at = $2 WHERE id = $3',
+            [sortOrder, now, rec.id],
+          );
+        }
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao reordenar fotos.' });
+    }
+  });
+
+  router.delete('/photos/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const db = await getDb();
+      await db.execute('DELETE FROM photos WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao excluir foto.' });
+    }
+  });
+
+  // ===========================================================================
+  // Recomendações — Artistas & Álbuns (público + admin CRUD)
+  // ===========================================================================
+  router.get('/recommendations', async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({ items: rows.map(mapRecommendationRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar recomendações.' });
+    }
+  });
+
+  router.get('/admin/recommendations', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items: rows.map(mapRecommendationRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar recomendações no painel.' });
+    }
+  });
+
+  router.post('/recommendations', requireAdminAuth, async (req, res) => {
+    try {
+      const parsed = parseRecommendationBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const id = generateId('lp');
+      const now = Date.now();
+      const d = parsed.data;
+      await db.execute(
+        `INSERT INTO recommendations (
+          id, category, album, artist, year, city, members, cover_url, storage_path,
+          rating, note, listen_url, spotify_url, soundcloud_url, instagram_url,
+          band_links_json, band_photos_json, discography_json,
+          width, height, variant, sort_order, published, created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, $9,
+          $10, $11, $12, $13, $14, $15,
+          $16, $17, $18,
+          $19, $20, $21, $22, $23, $24, $25
+        )`,
+        [
+          id,
+          d.category,
+          d.album,
+          d.artist,
+          d.year,
+          d.city,
+          d.members,
+          d.coverUrl,
+          d.storagePath,
+          d.rating,
+          d.note,
+          d.listenUrl,
+          d.spotifyUrl,
+          d.soundcloudUrl,
+          d.instagramUrl,
+          JSON.stringify(d.bandLinks),
+          JSON.stringify(d.bandPhotos),
+          JSON.stringify(d.discography),
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          now,
+          now,
+        ],
+      );
+      res.status(201).json({ id });
+    } catch {
+      res.status(500).json({ error: 'Erro ao salvar recomendação no banco de dados.' });
+    }
+  });
+
+  router.put('/recommendations/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const parsed = parseRecommendationBody(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+      const db = await getDb();
+      const d = parsed.data;
+      const result = await db.execute(
+        `UPDATE recommendations SET
+          category = $1, album = $2, artist = $3, year = $4, city = $5,
+          members = $6, cover_url = $7, storage_path = $8, rating = $9, note = $10,
+          listen_url = $11, spotify_url = $12, soundcloud_url = $13, instagram_url = $14,
+          band_links_json = $15, band_photos_json = $16, discography_json = $17,
+          width = $18, height = $19, variant = $20, sort_order = $21,
+          published = $22, updated_at = $23
+         WHERE id = $24`,
+        [
+          d.category,
+          d.album,
+          d.artist,
+          d.year,
+          d.city,
+          d.members,
+          d.coverUrl,
+          d.storagePath,
+          d.rating,
+          d.note,
+          d.listenUrl,
+          d.spotifyUrl,
+          d.soundcloudUrl,
+          d.instagramUrl,
+          JSON.stringify(d.bandLinks),
+          JSON.stringify(d.bandPhotos),
+          JSON.stringify(d.discography),
+          d.width,
+          d.height,
+          d.variant,
+          d.sortOrder,
+          d.published ? 1 : 0,
+          Date.now(),
+          id,
+        ],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Recomendação não encontrada.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar recomendação.' });
+    }
+  });
+
+  router.patch('/recommendations/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const db = await getDb();
+      const now = Date.now();
+
+      if (typeof body.published === 'boolean') {
+        await db.execute(
+          'UPDATE recommendations SET published = $1, updated_at = $2 WHERE id = $3',
+          [body.published ? 1 : 0, now, id],
+        );
+      }
+      if (Array.isArray(body.bandPhotos)) {
+        const sanitized = sanitizeMediaList(body.bandPhotos);
+        await db.execute(
+          'UPDATE recommendations SET band_photos_json = $1, updated_at = $2 WHERE id = $3',
+          [JSON.stringify(sanitized), now, id],
+        );
+        res.json({ ok: true, bandPhotos: sanitized });
+        return;
+      }
+      if (Array.isArray(body.discography)) {
+        const sanitized = sanitizeDiscographyList(body.discography);
+        await db.execute(
+          'UPDATE recommendations SET discography_json = $1, updated_at = $2 WHERE id = $3',
+          [JSON.stringify(sanitized), now, id],
+        );
+        res.json({ ok: true, discography: sanitized });
+        return;
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar recomendação.' });
+    }
+  });
+
+  router.post('/recommendations/reorder', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const order = Array.isArray(body.order) ? body.order : [];
+      const db = await getDb();
+      const now = Date.now();
+      await db.transaction(async (tx) => {
+        for (const entry of order) {
+          if (!entry || typeof entry !== 'object') continue;
+          const rec = entry as Record<string, unknown>;
+          if (!isValidId(rec.id)) continue;
+          const sortOrder = clampSortOrder(rec.sortOrder);
+          await tx.execute(
+            'UPDATE recommendations SET sort_order = $1, updated_at = $2 WHERE id = $3',
+            [sortOrder, now, rec.id],
+          );
+        }
+      });
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao reordenar recomendações.' });
+    }
+  });
+
+  router.delete('/recommendations/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const db = await getDb();
+      await db.execute('DELETE FROM recommendations WHERE id = $1', [id]);
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao excluir recomendação.' });
+    }
+  });
+
+  // Fallback 404 para rotas /api desconhecidas
+  router.use((_req: AuthenticatedRequest, res) => {
+    res.status(404).json({ error: 'Rota de API não encontrada.' });
+  });
+
+  return router;
+}
+
+export function createStandaloneApiApp(): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use('/api', createApiRouter());
+  return app;
+}

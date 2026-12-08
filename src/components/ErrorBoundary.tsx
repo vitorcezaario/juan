@@ -1,6 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { SketchBox } from './SketchPrimitives';
-import { FIREBASE_PROJECT_ID, FIRESTORE_DATABASE_ID } from '../lib/firebase';
 
 interface ErrorBoundaryProps {
   children: ReactNode;
@@ -9,7 +8,6 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   message: string;
-  isQuotaError: boolean;
 }
 
 export class ErrorBoundary extends Component<
@@ -19,26 +17,17 @@ export class ErrorBoundary extends Component<
   state: ErrorBoundaryState = {
     hasError: false,
     message: '',
-    isQuotaError: false,
   };
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     const raw = error.message || 'Erro inesperado na aplicação.';
-    const isQuotaError = raw.toLowerCase().includes('quota exceeded');
-
     let friendlyMessage = 'Algo saiu do esperado ao carregar os dados.';
-    if (isQuotaError) {
-      friendlyMessage =
-        'O limite diário gratuito de leituras do Firestore foi atingido. A cota reinicia automaticamente amanhã.';
-    } else if (raw.toLowerCase().includes('permission')) {
-      friendlyMessage =
-        'Acesso negado pelas regras de segurança do banco de dados.';
+    if (raw.toLowerCase().includes('sessão') || raw.toLowerCase().includes('401')) {
+      friendlyMessage = 'Sua sessão expirou. Recarregue e faça login novamente.';
     }
-
     return {
       hasError: true,
       message: friendlyMessage,
-      isQuotaError,
     };
   }
 
@@ -50,8 +39,6 @@ export class ErrorBoundary extends Component<
     if (!this.state.hasError) {
       return this.props.children;
     }
-
-    const upgradeUrl = `https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/firestore/databases/${FIRESTORE_DATABASE_ID}/data?openUpgradeDialog=true`;
 
     return (
       <div className="flex min-h-dvh w-full items-center justify-center bg-[var(--page-bg)] px-6 py-10 text-[var(--page-ink)]">
@@ -68,16 +55,6 @@ export class ErrorBoundary extends Component<
             <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
               {this.state.message}
             </p>
-            {this.state.isQuotaError && (
-              <a
-                href={upgradeUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs underline underline-offset-4 text-[var(--page-accent)]"
-              >
-                Ver detalhes de cota no console do Firebase
-              </a>
-            )}
             <button
               type="button"
               onClick={() => window.location.reload()}

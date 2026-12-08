@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchLatestListenBrainzTrack } from './server/listenbrainz.ts';
+import { createApiRouter } from './server/apiApp.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,24 +13,8 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
 
-  // Proxy público gratuito para consultar a música atual ou recente no ListenBrainz
-  app.get('/api/listenbrainz/recent', async (req, res) => {
-    const rawUser = req.query.user;
-    const requestedUsername =
-      typeof rawUser === 'string'
-        ? rawUser
-        : Array.isArray(rawUser) && typeof rawUser[0] === 'string'
-          ? rawUser[0]
-          : undefined;
-    const result = await fetchLatestListenBrainzTrack(requestedUsername);
-    res.setHeader(
-      'Cache-Control',
-      result.status === 200 && result.body.configured
-        ? 'public, max-age=25, stale-while-revalidate=60'
-        : 'no-store',
-    );
-    res.status(result.status).json(result.body);
-  });
+  // Todas as rotas de autenticação, banco SQL, mídias e ListenBrainz
+  app.use('/api', createApiRouter());
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -87,6 +71,9 @@ async function startServer() {
 }
 
 startServer().catch((error) => {
-  console.error('Failed to start server:', error instanceof Error ? error.message : 'Unknown error');
+  console.error(
+    'Failed to start server:',
+    error instanceof Error ? error.message : 'Unknown error',
+  );
   process.exit(1);
 });

@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
-import {
-  deleteDoc,
-  doc,
-  getDoc,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { apiFetch } from './apiClient';
 
 export const MEDIA_URL_PREFIX = 'media://';
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
 const DATA_URL_PATTERN = /^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]+$/;
-const MAX_FIRESTORE_DATA_URL_CHARS = 880_000;
+const MAX_MEDIA_DATA_URL_CHARS = 880_000;
 const LOSSLESS_PASSTHROUGH_MAX_BYTES = 640 * 1024;
 const LOSSLESS_PASSTHROUGH_MIME_TYPES = new Set([
   'image/png',
@@ -53,11 +45,6 @@ export function getCachedMediaUrl(src?: string | null): string | null {
   if (!src) return null;
   if (!isMediaUrl(src)) return src;
   return mediaCache.get(src) ?? null;
-}
-
-function generateMediaId(): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `med_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -101,28 +88,34 @@ interface PreparedMediaPayload {
 }
 
 /**
- * Prepara a imagem para persistência direta no Firestore (/media/{mediaId}):
+ * Prepara a imagem para persistência direta na tabela media_assets do banco SQL:
  * - Arquivos PNG/JPG/WebP de até 640 KB são preservados bit-a-bit (100% lossless).
- * - Arquivos maiores ou em outros formatos (GIF, AVIF, JFIF, BMP) são convertidos
- *   para WebP em alta resolução respeitando o limite de 1 MB por documento no Firestore.
+ * - Arquivos maiores ou em outros formatos são convertidos para WebP em alta nitidez.
  */
 async function prepareImagePayload(file: File): Promise<PreparedMediaPayload> {
   if (!isSupportedRasterImageFile(file)) {
-    throw new Error('Formato não suportado. Envie uma imagem PNG, JPG, WebP, GIF ou AVIF.');
+    throw new Error(
+      'Formato não suportado. Envie uma imagem PNG, JPG, WebP, GIF ou AVIF.',
+    );
   }
 
   const img = await loadHtmlImageFromFile(file);
-  const naturalWidth = Math.max(1, Math.min(20000, Math.round(img.naturalWidth || 1200)));
-  const naturalHeight = Math.max(1, Math.min(20000, Math.round(img.naturalHeight || 1200)));
+  const naturalWidth = Math.max(
+    1,
+    Math.min(20000, Math.round(img.naturalWidth || 1200)),
+  );
+  const naturalHeight = Math.max(
+    1,
+    Math.min(20000, Math.round(img.naturalHeight || 1200)),
+  );
 
-  // Caminho 100% lossless para arquivos que já cabem confortavelmente no documento
   if (
     LOSSLESS_PASSTHROUGH_MIME_TYPES.has(file.type) &&
     file.size <= LOSSLESS_PASSTHROUGH_MAX_BYTES
   ) {
     const rawDataUrl = await readFileAsDataUrl(file);
     if (
-      rawDataUrl.length <= MAX_FIRESTORE_DATA_URL_CHARS &&
+      rawDataUrl.length <= MAX_MEDIA_DATA_URL_CHARS &&
       DATA_URL_PATTERN.test(rawDataUrl)
     ) {
       const mimeType = (
@@ -142,7 +135,6 @@ async function prepareImagePayload(file: File): Promise<PreparedMediaPayload> {
     }
   }
 
-  // Caminho de alta fidelidade via canvas -> WebP (com fallback JPEG se o navegador não exportar WebP)
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
@@ -150,9 +142,10 @@ async function prepareImagePayload(file: File): Promise<PreparedMediaPayload> {
   }
 
   const maxEdges = [1800, 1500, 1280, 1024, 860, 720];
-  const qualities = [0.92, 0.86, 0.80, 0.72, 0.64, 0.56];
-  const supportsWebpExport =
-    canvas.toDataURL('image/webp').startsWith('data:image/webp');
+  const qualities = [0.92, 0.86, 0.8, 0.72, 0.64, 0.56];
+  const supportsWebpExport = canvas
+    .toDataURL('image/webp')
+    .startsWith('data:image/webp');
   const targetMime: 'image/webp' | 'image/jpeg' = supportsWebpExport
     ? 'image/webp'
     : 'image/jpeg';
@@ -177,7 +170,7 @@ async function prepareImagePayload(file: File): Promise<PreparedMediaPayload> {
     for (const quality of qualities) {
       const encoded = canvas.toDataURL(targetMime, quality);
       if (
-        encoded.length <= MAX_FIRESTORE_DATA_URL_CHARS &&
+        encoded.length <= MAX_MEDIA_DATA_URL_CHARS &&
         DATA_URL_PATTERN.test(encoded)
       ) {
         return {
@@ -200,42 +193,36 @@ export async function uploadImageToMediaCollection(
   published: boolean,
   onProgress?: (percent: number) => void,
 ): Promise<{ url: string; storagePath: string; width: number; height: number }> {
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Faça login como administrador para enviar imagens.');
-  }
-
   onProgress?.(18);
   const prepared = await prepareImagePayload(file);
   onProgress?.(58);
 
-  const mediaId = generateMediaId();
-  const docPath = `media/${mediaId}`;
-
-  try {
-    await setDoc(doc(db, 'media', mediaId), {
+  const created = await apiFetch<{
+    id: string;
+    url: string;
+    storagePath: string;
+    width: number;
+    height: number;
+  }>('/api/media', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
       dataUrl: prepared.dataUrl,
       mimeType: prepared.mimeType,
       width: prepared.width,
       height: prepared.height,
       published: Boolean(published),
-      ownerId: user.uid,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
+    },
+  });
 
-  const mediaUrl = `${MEDIA_URL_PREFIX}${mediaId}`;
-  mediaCache.set(mediaUrl, prepared.dataUrl);
+  mediaCache.set(created.url, prepared.dataUrl);
   onProgress?.(100);
 
   return {
-    url: mediaUrl,
-    storagePath: docPath,
-    width: prepared.width,
-    height: prepared.height,
+    url: created.url,
+    storagePath: created.storagePath,
+    width: created.width,
+    height: created.height,
   };
 }
 
@@ -256,20 +243,18 @@ export async function resolveMediaUrl(src: string): Promise<string | null> {
 
   const request = (async () => {
     try {
-      const snap = await getDoc(doc(db, 'media', mediaId));
-      if (!snap.exists()) return null;
-      const data = snap.data() as { dataUrl?: unknown };
-      if (typeof data.dataUrl === 'string' && DATA_URL_PATTERN.test(data.dataUrl)) {
+      const data = await apiFetch<{ dataUrl?: unknown }>(
+        `/api/media/${encodeURIComponent(mediaId)}`,
+      );
+      if (
+        typeof data?.dataUrl === 'string' &&
+        DATA_URL_PATTERN.test(data.dataUrl)
+      ) {
         mediaCache.set(src, data.dataUrl);
         return data.dataUrl;
       }
       return null;
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.GET, `media/${mediaId}`);
-      } catch {
-        return null;
-      }
+    } catch {
       return null;
     } finally {
       inFlightRequests.delete(src);
@@ -330,7 +315,6 @@ export function useResolvedMediaUrl(src?: string | null): {
     };
   }, [src]);
 
-  // Evita retornar URL antiga durante a renderização do frame em que `src` mudou
   if ((src ?? null) !== state.source) {
     const immediate = getCachedMediaUrl(src);
     return {
@@ -353,16 +337,13 @@ export async function syncMediaPublished(
   if (!mediaId) return;
 
   try {
-    await updateDoc(doc(db, 'media', mediaId), {
-      published: Boolean(published),
-      updatedAt: serverTimestamp(),
+    await apiFetch(`/api/media/${encodeURIComponent(mediaId)}`, {
+      method: 'PATCH',
+      requireAuth: true,
+      body: { published: Boolean(published) },
     });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('No document to update') || message.includes('not-found')) {
-      return;
-    }
-    handleFirestoreError(error, OperationType.UPDATE, `media/${mediaId}`);
+  } catch {
+    // Mídia inexistente ou já removida; ignora com segurança
   }
 }
 
@@ -372,7 +353,10 @@ export async function deleteMediaAsset(storagePath?: string): Promise<void> {
 
   mediaCache.delete(`${MEDIA_URL_PREFIX}${mediaId}`);
   try {
-    await deleteDoc(doc(db, 'media', mediaId));
+    await apiFetch(`/api/media/${encodeURIComponent(mediaId)}`, {
+      method: 'DELETE',
+      requireAuth: true,
+    });
   } catch {
     // Mídia já removida ou inexistente; ignora com segurança
   }

@@ -1,25 +1,8 @@
 import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type Timestamp,
-} from 'firebase/firestore';
-import { deleteObject, ref } from 'firebase/storage';
-import {
-  auth,
-  db,
-  handleFirestoreError,
-  OperationType,
-  storage,
-} from './firebase';
+  apiFetch,
+  notifyTopicChanged,
+  subscribeTopicChange,
+} from './apiClient';
 import {
   deleteMediaAsset,
   extractMediaId,
@@ -28,7 +11,7 @@ import {
 } from './mediaStore';
 import type { SketchVariant } from '../components/SketchPrimitives';
 
-// Limites sincronizados exatamente com firebase-blueprint.json e firestore.rules
+// Limites sincronizados com os validadores do servidor SQL
 export const FIELD_LIMITS = {
   title: 120,
   alt: 200,
@@ -49,7 +32,7 @@ export const FIELD_LIMITS = {
   maxBandPhotos: 20,
   maxDiscography: 16,
   maxDimension: 20000,
-  maxUploadBytes: 25 * 1024 * 1024, // 25 MB na entrada antes do preparo de alta nitidez
+  maxUploadBytes: 25 * 1024 * 1024,
 } as const;
 
 const IMAGE_URL_PATTERN = /^(https:\/\/|\/|media:\/\/).+/;
@@ -87,9 +70,8 @@ export interface ArtworkRecord {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
-  ownerId: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export interface PhotoRecord {
@@ -105,9 +87,8 @@ export interface PhotoRecord {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
-  ownerId: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export type RecommendationCategory = 'artist' | 'album';
@@ -136,9 +117,8 @@ export interface RecommendationRecord {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
-  ownerId: string;
-  createdAt?: Timestamp;
-  updatedAt?: Timestamp;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 export type PortfolioCollectionName =
@@ -159,7 +139,7 @@ function clampDimension(value: number): number {
 }
 
 function clampSortOrder(value: number): number {
-  const n = Number.isFinite(value) ? value : 0;
+  const n = Math.round(Number.isFinite(value) ? value : 0);
   return Math.max(0, Math.min(1000000, n));
 }
 
@@ -167,21 +147,14 @@ function clampString(value: string | undefined, max: number): string {
   return (value ?? '').trim().slice(0, max);
 }
 
-function generateValidId(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 8);
-  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
-}
-
-function sortRecords<T extends { sortOrder: number; createdAt?: Timestamp }>(
+function sortRecords<T extends { sortOrder: number; createdAt?: number }>(
   items: T[],
 ): T[] {
   return [...items].sort((a, b) => {
     if (a.sortOrder !== b.sortOrder) {
       return a.sortOrder - b.sortOrder;
     }
-    const aMs = a.createdAt?.toMillis?.() ?? 0;
-    const bMs = b.createdAt?.toMillis?.() ?? 0;
-    return aMs - bMs;
+    return (a.createdAt ?? 0) - (b.createdAt ?? 0);
   });
 }
 
@@ -291,7 +264,6 @@ export function normalizeHttpsUrl(value?: string): string {
       .replace(/^http:\/\//i, 'https://')
       .slice(0, FIELD_LIMITS.listenUrl);
   }
-  // Auto-completa https:// se o usuário colou apenas domínio (ex: open.spotify.com/...)
   if (
     !/^[a-zA-Z][a-zA-Z0-9+.-]*:/i.test(trimmed) &&
     !/\s/.test(trimmed) &&
@@ -423,10 +395,6 @@ export function collectRecommendationStoragePaths(
   return Array.from(paths);
 }
 
-/**
- * Envia a imagem direto para a coleção dedicada /media/{mediaId} no Firestore,
- * funcionando imediatamente sem precisar ativar bucket pago no Firebase Storage.
- */
 export async function uploadPortfolioImage(
   file: File,
   published: boolean,
@@ -443,40 +411,55 @@ async function deleteStoredImageIfPresent(storagePath?: string): Promise<void> {
   if (!storagePath) return;
   if (extractMediaId(storagePath)) {
     await deleteMediaAsset(storagePath);
-    return;
-  }
-  try {
-    await deleteObject(ref(storage, storagePath));
-  } catch {
-    // Arquivo já removido ou URL externa; ignora com segurança
   }
 }
 
 // ============================================================================
-// Assinaturas em tempo real (públicas e admin)
+// Assinaturas reativas via API SQL (públicas e admin)
 // ============================================================================
+function subscribeCollectionEndpoint<
+  T extends { id: string; sortOrder: number; createdAt?: number },
+>(
+  topic: PortfolioCollectionName,
+  endpoint: string,
+  requireAuth: boolean,
+  onData: (items: T[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: T[] }>(endpoint, { requireAuth });
+      if (!active) return;
+      onData(sortRecords(Array.isArray(res?.items) ? res.items : []));
+    } catch (error) {
+      if (!active) return;
+      onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
+  void load();
+  const unsubscribeTopic = subscribeTopicChange(topic, () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribeTopic();
+  };
+}
+
 export function subscribePublishedArtworks(
   onData: (items: ArtworkRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const colPath = 'artworks';
-  const q = query(collection(db, colPath), where('published', '==', true));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<ArtworkRecord, 'id'>),
-      }));
-      onData(sortRecords(items));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, colPath);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
+  return subscribeCollectionEndpoint(
+    'artworks',
+    '/api/artworks',
+    false,
+    onData,
+    onError,
   );
 }
 
@@ -484,24 +467,12 @@ export function subscribePublishedPhotos(
   onData: (items: PhotoRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const colPath = 'photos';
-  const q = query(collection(db, colPath), where('published', '==', true));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<PhotoRecord, 'id'>),
-      }));
-      onData(sortRecords(items));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, colPath);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
+  return subscribeCollectionEndpoint(
+    'photos',
+    '/api/photos',
+    false,
+    onData,
+    onError,
   );
 }
 
@@ -509,51 +480,28 @@ export function subscribePublishedRecommendations(
   onData: (items: RecommendationRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const colPath = 'recommendations';
-  const q = query(collection(db, colPath), where('published', '==', true));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<RecommendationRecord, 'id'>),
-      }));
-      onData(sortRecords(items));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, colPath);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
+  return subscribeCollectionEndpoint(
+    'recommendations',
+    '/api/recommendations',
+    false,
+    onData,
+    onError,
   );
 }
 
 export function subscribeAllCollectionAdmin<
-  T extends { id: string; sortOrder: number; createdAt?: Timestamp },
+  T extends { id: string; sortOrder: number; createdAt?: number },
 >(
   collectionName: PortfolioCollectionName,
   onData: (items: T[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const q = query(collection(db, collectionName));
-  return onSnapshot(
-    q,
-    (snapshot) => {
-      const items = snapshot.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<T, 'id'>),
-      })) as T[];
-      onData(sortRecords(items));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, collectionName);
-      } catch (wrapped) {
-        onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
-      }
-    },
+  return subscribeCollectionEndpoint(
+    collectionName,
+    `/api/admin/${collectionName}`,
+    true,
+    onData,
+    onError,
   );
 }
 
@@ -573,39 +521,32 @@ export interface ArtworkInput {
 }
 
 export async function createArtwork(input: ArtworkInput): Promise<string> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Faça login como administrador para salvar.');
-
   const urlErr = validateImageUrl(input.imageUrl);
   if (urlErr) throw new Error(urlErr);
 
-  const id = generateValidId('art');
-  const docPath = `artworks/${id}`;
   const title = clampString(input.title, FIELD_LIMITS.title);
   const alt =
     clampString(input.alt, FIELD_LIMITS.alt) || title || 'Arte do mural';
 
-  const payload: Record<string, unknown> = {
-    title,
-    alt,
-    imageUrl: input.imageUrl.trim(),
-    storagePath: clampString(input.storagePath, FIELD_LIMITS.storagePath),
-    width: clampDimension(input.width),
-    height: clampDimension(input.height),
-    variant: sanitizeVariant(input.variant),
-    sortOrder: clampSortOrder(input.sortOrder),
-    published: Boolean(input.published),
-    ownerId: user.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+  const res = await apiFetch<{ id: string }>('/api/artworks', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      title,
+      alt,
+      imageUrl: input.imageUrl.trim(),
+      storagePath: clampString(input.storagePath, FIELD_LIMITS.storagePath),
+      width: clampDimension(input.width),
+      height: clampDimension(input.height),
+      variant: sanitizeVariant(input.variant),
+      sortOrder: clampSortOrder(input.sortOrder),
+      published: Boolean(input.published),
+    },
+  });
 
-  try {
-    await setDoc(doc(db, 'artworks', id), payload);
-    return id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
+  await syncMediaPublished(input.storagePath, Boolean(input.published));
+  notifyTopicChanged('artworks');
+  return res.id;
 }
 
 export async function updateArtwork(
@@ -616,7 +557,6 @@ export async function updateArtwork(
   const urlErr = validateImageUrl(input.imageUrl);
   if (urlErr) throw new Error(urlErr);
 
-  const docPath = `artworks/${id}`;
   const title = clampString(input.title, FIELD_LIMITS.title);
   const alt =
     clampString(input.alt, FIELD_LIMITS.alt) || title || 'Arte do mural';
@@ -626,8 +566,10 @@ export async function updateArtwork(
   );
   const nextPublished = Boolean(input.published);
 
-  try {
-    await updateDoc(doc(db, 'artworks', id), {
+  await apiFetch(`/api/artworks/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    requireAuth: true,
+    body: {
       title,
       alt,
       imageUrl: input.imageUrl.trim(),
@@ -637,26 +579,23 @@ export async function updateArtwork(
       variant: sanitizeVariant(input.variant),
       sortOrder: clampSortOrder(input.sortOrder),
       published: nextPublished,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+    },
+  });
 
   await syncMediaPublished(nextStoragePath, nextPublished);
   if (previousStoragePath && previousStoragePath !== nextStoragePath) {
     await deleteStoredImageIfPresent(previousStoragePath);
   }
+  notifyTopicChanged('artworks');
 }
 
 export async function deleteArtwork(item: ArtworkRecord): Promise<void> {
-  const docPath = `artworks/${item.id}`;
-  try {
-    await deleteDoc(doc(db, 'artworks', item.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, docPath);
-  }
+  await apiFetch(`/api/artworks/${encodeURIComponent(item.id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
   await deleteStoredImageIfPresent(item.storagePath);
+  notifyTopicChanged('artworks');
 }
 
 // ============================================================================
@@ -677,41 +616,34 @@ export interface PhotoInput {
 }
 
 export async function createPhoto(input: PhotoInput): Promise<string> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Faça login como administrador para salvar.');
-
   const urlErr = validateImageUrl(input.imageUrl);
   if (urlErr) throw new Error(urlErr);
 
-  const id = generateValidId('foto');
-  const docPath = `photos/${id}`;
   const caption = clampString(input.caption, FIELD_LIMITS.caption);
   const alt =
     clampString(input.alt, FIELD_LIMITS.alt) || caption || 'Fotografia da galeria';
 
-  const payload: Record<string, unknown> = {
-    caption,
-    location: clampString(input.location, FIELD_LIMITS.location),
-    date: clampString(input.date, FIELD_LIMITS.date),
-    alt,
-    imageUrl: input.imageUrl.trim(),
-    storagePath: clampString(input.storagePath, FIELD_LIMITS.storagePath),
-    width: clampDimension(input.width),
-    height: clampDimension(input.height),
-    variant: sanitizeVariant(input.variant),
-    sortOrder: clampSortOrder(input.sortOrder),
-    published: Boolean(input.published),
-    ownerId: user.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
+  const res = await apiFetch<{ id: string }>('/api/photos', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      caption,
+      location: clampString(input.location, FIELD_LIMITS.location),
+      date: clampString(input.date, FIELD_LIMITS.date),
+      alt,
+      imageUrl: input.imageUrl.trim(),
+      storagePath: clampString(input.storagePath, FIELD_LIMITS.storagePath),
+      width: clampDimension(input.width),
+      height: clampDimension(input.height),
+      variant: sanitizeVariant(input.variant),
+      sortOrder: clampSortOrder(input.sortOrder),
+      published: Boolean(input.published),
+    },
+  });
 
-  try {
-    await setDoc(doc(db, 'photos', id), payload);
-    return id;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
+  await syncMediaPublished(input.storagePath, Boolean(input.published));
+  notifyTopicChanged('photos');
+  return res.id;
 }
 
 export async function updatePhoto(
@@ -722,7 +654,6 @@ export async function updatePhoto(
   const urlErr = validateImageUrl(input.imageUrl);
   if (urlErr) throw new Error(urlErr);
 
-  const docPath = `photos/${id}`;
   const caption = clampString(input.caption, FIELD_LIMITS.caption);
   const alt =
     clampString(input.alt, FIELD_LIMITS.alt) || caption || 'Fotografia da galeria';
@@ -732,8 +663,10 @@ export async function updatePhoto(
   );
   const nextPublished = Boolean(input.published);
 
-  try {
-    await updateDoc(doc(db, 'photos', id), {
+  await apiFetch(`/api/photos/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    requireAuth: true,
+    body: {
       caption,
       location: clampString(input.location, FIELD_LIMITS.location),
       date: clampString(input.date, FIELD_LIMITS.date),
@@ -745,30 +678,27 @@ export async function updatePhoto(
       variant: sanitizeVariant(input.variant),
       sortOrder: clampSortOrder(input.sortOrder),
       published: nextPublished,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+    },
+  });
 
   await syncMediaPublished(nextStoragePath, nextPublished);
   if (previousStoragePath && previousStoragePath !== nextStoragePath) {
     await deleteStoredImageIfPresent(previousStoragePath);
   }
+  notifyTopicChanged('photos');
 }
 
 export async function deletePhoto(item: PhotoRecord): Promise<void> {
-  const docPath = `photos/${item.id}`;
-  try {
-    await deleteDoc(doc(db, 'photos', item.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, docPath);
-  }
+  await apiFetch(`/api/photos/${encodeURIComponent(item.id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
   await deleteStoredImageIfPresent(item.storagePath);
+  notifyTopicChanged('photos');
 }
 
 // ============================================================================
-// CRUD — Recomendações / Bandas
+// CRUD — Recomendações / Bandas & Álbuns
 // ============================================================================
 export interface RecommendationInput {
   category?: RecommendationCategory;
@@ -870,55 +800,19 @@ function buildRecommendationFields(input: RecommendationInput) {
 export async function createRecommendation(
   input: RecommendationInput,
 ): Promise<string> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('Faça login como administrador para salvar.');
-
   const fields = buildRecommendationFields(input);
-  const id = generateValidId('lp');
-  const docPath = `recommendations/${id}`;
-
-  const createPayload: Record<string, unknown> = {
-    category: fields.category,
-    album: fields.album,
-    artist: fields.artist,
-    coverUrl: fields.coverUrl,
-    rating: fields.rating,
-    width: fields.width,
-    height: fields.height,
-    variant: fields.variant,
-    sortOrder: Math.round(fields.sortOrder),
-    published: fields.published,
-    ownerId: user.uid,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  };
-
-  if (fields.year) createPayload.year = fields.year;
-  if (fields.city) createPayload.city = fields.city;
-  if (fields.members) createPayload.members = fields.members;
-  if (fields.storagePath) createPayload.storagePath = fields.storagePath;
-  if (fields.note) createPayload.note = fields.note;
-  if (fields.listenUrl) createPayload.listenUrl = fields.listenUrl;
-  if (fields.spotifyUrl) createPayload.spotifyUrl = fields.spotifyUrl;
-  if (fields.soundcloudUrl) createPayload.soundcloudUrl = fields.soundcloudUrl;
-  if (fields.instagramUrl) createPayload.instagramUrl = fields.instagramUrl;
-  if (fields.bandLinks.length > 0) createPayload.bandLinks = fields.bandLinks;
-  if (fields.bandPhotos.length > 0) createPayload.bandPhotos = fields.bandPhotos;
-  if (fields.discography.length > 0) {
-    createPayload.discography = fields.discography;
-  }
-
-  try {
-    await setDoc(doc(db, 'recommendations', id), createPayload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, docPath);
-  }
+  const res = await apiFetch<{ id: string }>('/api/recommendations', {
+    method: 'POST',
+    requireAuth: true,
+    body: fields,
+  });
 
   const mediaPaths = collectRecommendationStoragePaths(fields);
   await Promise.allSettled(
     mediaPaths.map((path) => syncMediaPublished(path, fields.published)),
   );
-  return id;
+  notifyTopicChanged('recommendations');
+  return res.id;
 }
 
 export async function updateRecommendation(
@@ -927,16 +821,11 @@ export async function updateRecommendation(
   previousStoragePaths: string[] = [],
 ): Promise<void> {
   const fields = buildRecommendationFields(input);
-  const docPath = `recommendations/${id}`;
-
-  try {
-    await updateDoc(doc(db, 'recommendations', id), {
-      ...fields,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+  await apiFetch(`/api/recommendations/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    requireAuth: true,
+    body: fields,
+  });
 
   const nextPaths = collectRecommendationStoragePaths(fields);
   const nextSet = new Set(nextPaths);
@@ -947,6 +836,7 @@ export async function updateRecommendation(
   await Promise.allSettled(
     removedPaths.map((path) => deleteStoredImageIfPresent(path)),
   );
+  notifyTopicChanged('recommendations');
 }
 
 export async function syncRecommendationBandPhotos(
@@ -956,25 +846,22 @@ export async function syncRecommendationBandPhotos(
   removedStoragePaths: string[] = [],
 ): Promise<MediaPhotoItem[]> {
   const sanitized = sanitizeMediaList(bandPhotos, FIELD_LIMITS.maxBandPhotos);
-  const docPath = `recommendations/${id}`;
-  try {
-    await updateDoc(doc(db, 'recommendations', id), {
-      bandPhotos: sanitized,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+  await apiFetch(`/api/recommendations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { bandPhotos: sanitized },
+  });
 
   const nextRefs = sanitized
     .map((p) => p.storagePath || p.imageUrl)
     .filter((refPath) => Boolean(extractMediaId(refPath)));
-  await Promise.all(
+  await Promise.allSettled(
     nextRefs.map((refPath) => syncMediaPublished(refPath, published)),
   );
-  await Promise.all(
+  await Promise.allSettled(
     removedStoragePaths.map((refPath) => deleteStoredImageIfPresent(refPath)),
   );
+  notifyTopicChanged('recommendations');
   return sanitized;
 }
 
@@ -988,39 +875,37 @@ export async function syncRecommendationDiscography(
     discography,
     FIELD_LIMITS.maxDiscography,
   );
-  const docPath = `recommendations/${id}`;
-  try {
-    await updateDoc(doc(db, 'recommendations', id), {
-      discography: sanitized,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+  await apiFetch(`/api/recommendations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { discography: sanitized },
+  });
 
   const nextRefs = sanitized
     .map((d) => d.storagePath || d.coverUrl)
     .filter((refPath): refPath is string => Boolean(extractMediaId(refPath)));
-  await Promise.all(
+  await Promise.allSettled(
     nextRefs.map((refPath) => syncMediaPublished(refPath, published)),
   );
-  await Promise.all(
+  await Promise.allSettled(
     removedStoragePaths.map((refPath) => deleteStoredImageIfPresent(refPath)),
   );
+  notifyTopicChanged('recommendations');
   return sanitized;
 }
 
 export async function deleteRecommendation(
   item: RecommendationRecord,
 ): Promise<void> {
-  const docPath = `recommendations/${item.id}`;
-  try {
-    await deleteDoc(doc(db, 'recommendations', item.id));
-  } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, docPath);
-  }
+  await apiFetch(`/api/recommendations/${encodeURIComponent(item.id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
   const mediaPaths = collectRecommendationStoragePaths(item);
-  await Promise.all(mediaPaths.map((path) => deleteStoredImageIfPresent(path)));
+  await Promise.allSettled(
+    mediaPaths.map((path) => deleteStoredImageIfPresent(path)),
+  );
+  notifyTopicChanged('recommendations');
 }
 
 // ============================================================================
@@ -1032,21 +917,20 @@ export async function togglePublished(
   published: boolean,
   storagePaths?: string | string[],
 ): Promise<void> {
-  const docPath = `${collectionName}/${id}`;
-  try {
-    await updateDoc(doc(db, collectionName, id), {
-      published,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, docPath);
-  }
+  await apiFetch(`/api/${collectionName}/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { published },
+  });
   const paths = Array.isArray(storagePaths)
     ? storagePaths
     : storagePaths
       ? [storagePaths]
       : [];
-  await Promise.all(paths.map((path) => syncMediaPublished(path, published)));
+  await Promise.allSettled(
+    paths.map((path) => syncMediaPublished(path, published)),
+  );
+  notifyTopicChanged(collectionName);
 }
 
 export async function swapItemsOrder(
@@ -1069,26 +953,21 @@ export async function swapItemsOrder(
   const [moved] = reordered.splice(indexA, 1);
   reordered.splice(indexB, 0, moved);
 
-  const batch = writeBatch(db);
-  reordered.forEach((item, idx) => {
-    const nextOrder = (idx + 1) * 10;
-    if (item.sortOrder !== nextOrder) {
-      batch.update(doc(db, collectionName, item.id), {
-        sortOrder: nextOrder,
-        updatedAt: serverTimestamp(),
-      });
-    }
-  });
+  const order = reordered.map((item, idx) => ({
+    id: item.id,
+    sortOrder: (idx + 1) * 10,
+  }));
 
-  try {
-    await batch.commit();
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, collectionName);
-  }
+  await apiFetch(`/api/${collectionName}/reorder`, {
+    method: 'POST',
+    requireAuth: true,
+    body: { order },
+  });
+  notifyTopicChanged(collectionName);
 }
 
 // ============================================================================
-// Configurações públicas de escuta (ListenBrainz — sem segredos nem PII)
+// Configurações públicas de escuta (ListenBrainz)
 // ============================================================================
 const LISTENBRAINZ_USERNAME_PATTERN = /^[a-zA-Z0-9._-]{0,64}$/;
 
@@ -1108,37 +987,41 @@ export function subscribeListeningSettings(
   onData: (settings: ListeningSettingsRecord | null) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  const docRef = doc(db, 'siteSettings', 'listening');
-  return onSnapshot(
-    docRef,
-    (snapshot) => {
-      if (!snapshot.exists()) {
-        onData({ listenbrainzUsername: '' });
-        return;
-      }
-      const data = snapshot.data() as { listenbrainzUsername?: unknown };
+  let active = true;
+
+  const load = async () => {
+    try {
+      const data = await apiFetch<{ listenbrainzUsername?: unknown }>(
+        '/api/settings/listening',
+      );
+      if (!active) return;
       const username =
-        typeof data.listenbrainzUsername === 'string'
+        typeof data?.listenbrainzUsername === 'string'
           ? normalizeListenBrainzUsername(data.listenbrainzUsername)
           : '';
       onData({ listenbrainzUsername: username });
-    },
-    (error) => {
+    } catch (error) {
+      if (!active) return;
       if (onError) {
-        onError(error);
+        onError(error instanceof Error ? error : new Error(String(error)));
       } else {
         onData({ listenbrainzUsername: '' });
       }
-    },
-  );
+    }
+  };
+
+  void load();
+  const unsubscribeTopic = subscribeTopicChange('listening', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribeTopic();
+  };
 }
 
 export async function saveListeningSettings(rawUsername: string): Promise<string> {
-  const uid = auth.currentUser?.uid;
-  if (!uid) {
-    throw new Error('Faça login como administrador para salvar.');
-  }
-
   const normalized = normalizeListenBrainzUsername(rawUsername);
   if (!LISTENBRAINZ_USERNAME_PATTERN.test(normalized)) {
     throw new Error(
@@ -1146,26 +1029,14 @@ export async function saveListeningSettings(rawUsername: string): Promise<string
     );
   }
 
-  const docPath = 'siteSettings/listening';
-  const docRef = doc(db, 'siteSettings', 'listening');
-
-  try {
-    const existing = await getDoc(docRef);
-    if (existing.exists()) {
-      await updateDoc(docRef, {
-        listenbrainzUsername: normalized,
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await setDoc(docRef, {
-        listenbrainzUsername: normalized,
-        ownerId: uid,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    return normalized;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, docPath);
-  }
+  const res = await apiFetch<{ listenbrainzUsername: string }>(
+    '/api/settings/listening',
+    {
+      method: 'PUT',
+      requireAuth: true,
+      body: { listenbrainzUsername: normalized },
+    },
+  );
+  notifyTopicChanged('listening');
+  return res.listenbrainzUsername;
 }

@@ -11,7 +11,7 @@ import { FilmScratchOverlay } from './components/FilmScratchOverlay';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FirebaseAuthProvider } from './contexts/FirebaseAuthContext';
+import { AdminAuthProvider } from './contexts/AdminAuthContext';
 import { AdminPage } from './pages/AdminPage';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
@@ -56,9 +56,9 @@ function resolveInitialTheme(): SiteTheme {
 export default function App() {
   return (
     <ErrorBoundary>
-      <FirebaseAuthProvider>
+      <AdminAuthProvider>
         <AppShell />
-      </FirebaseAuthProvider>
+      </AdminAuthProvider>
     </ErrorBoundary>
   );
 }

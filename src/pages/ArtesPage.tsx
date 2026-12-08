@@ -7,7 +7,7 @@ import {
   type SketchVariant,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   subscribePublishedArtworks,
@@ -119,7 +119,7 @@ function getAdaptiveMuralFrame(
 
 export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const prefersReducedMotion = useReducedMotion();
-  const { isAdmin } = useFirebaseAuth();
+  const { isAdmin } = useAdminAuth();
   const [artworks, setArtworks] = useState<ArtworkRecord[]>([]);
   const [measuredDims, setMeasuredDims] = useState<
     Record<string, { width: number; height: number }>

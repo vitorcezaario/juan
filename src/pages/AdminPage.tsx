@@ -25,7 +25,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useFirebaseAuth } from '../contexts/FirebaseAuthContext';
+import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { useResolvedMediaUrl } from '../lib/mediaStore';
 import {
   collectRecommendationStoragePaths,
@@ -130,14 +130,29 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const prefersReducedMotion = useReducedMotion();
   const simpleFileInputId = useId();
   const {
-    user,
     authReady,
+    configured,
+    authMode,
+    usernameHint,
+    username,
     isAdmin,
     signingIn,
     authError,
-    signInWithGoogle,
+    setupInitialAdmin,
+    signIn,
     signOutUser,
-  } = useFirebaseAuth();
+  } = useAdminAuth();
+
+  const [loginUsername, setLoginUsername] = useState('admin');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [localAuthError, setLocalAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (usernameHint) {
+      setLoginUsername((prev) => (prev === 'admin' ? usernameHint : prev));
+    }
+  }, [usernameHint]);
 
   const [activeTab, setActiveTab] =
     useState<PortfolioCollectionName>('artworks');
@@ -251,23 +266,23 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    if (!authReady || !user || !isAdmin) return;
+    if (!authReady || !isAdmin) return;
 
     setLoadError(null);
     const unsubArtworks = subscribeAllCollectionAdmin<ArtworkRecord>(
       'artworks',
       setArtworks,
-      () => setLoadError('Erro ao carregar artes do Firestore.'),
+      () => setLoadError('Erro ao carregar artes do banco de dados.'),
     );
     const unsubPhotos = subscribeAllCollectionAdmin<PhotoRecord>(
       'photos',
       setPhotos,
-      () => setLoadError('Erro ao carregar fotos do Firestore.'),
+      () => setLoadError('Erro ao carregar fotos do banco de dados.'),
     );
     const unsubRecs = subscribeAllCollectionAdmin<RecommendationRecord>(
       'recommendations',
       setRecommendations,
-      () => setLoadError('Erro ao carregar recomendações do Firestore.'),
+      () => setLoadError('Erro ao carregar recomendações do banco de dados.'),
     );
 
     return () => {
@@ -275,7 +290,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       unsubPhotos();
       unsubRecs();
     };
-  }, [authReady, isAdmin, user]);
+  }, [authReady, isAdmin]);
 
   useEffect(() => {
     return () => {
@@ -679,7 +694,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       setFormError(
         error instanceof Error
           ? error.message
-          : 'Não foi possível salvar no Firestore.',
+          : 'Não foi possível salvar no banco de dados.',
       );
     } finally {
       setSubmitting(false);
@@ -763,14 +778,46 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     );
   }
 
-  // 2) Visitante não logado
-  if (!user) {
+  // 2) Visitante não autenticado — Setup inicial único ou Login com usuário e senha
+  if (!isAdmin) {
+    const isFirstRunSetup = !configured && authMode === 'setup';
+    const combinedAuthError = localAuthError || authError;
+
+    const handleAuthFormSubmit = async (event: FormEvent) => {
+      event.preventDefault();
+      setLocalAuthError(null);
+      const trimmedUser = loginUsername.trim() || 'admin';
+      if (!loginPassword) {
+        setLocalAuthError('Informe sua senha de administrador.');
+        return;
+      }
+      if (isFirstRunSetup) {
+        if (loginPassword.length < 8) {
+          setLocalAuthError('A senha precisa ter pelo menos 8 caracteres.');
+          return;
+        }
+        if (loginPassword !== confirmPassword) {
+          setLocalAuthError('As duas senhas não coincidem.');
+          return;
+        }
+        await setupInitialAdmin(trimmedUser, loginPassword);
+      } else {
+        await signIn(trimmedUser, loginPassword);
+      }
+      setLoginPassword('');
+      setConfirmPassword('');
+    };
+
     return (
       <section
-        aria-label="Login do administrador"
+        aria-label={
+          isFirstRunSetup
+            ? 'Configuração inicial do administrador'
+            : 'Login do administrador'
+        }
         className="flex min-h-[64dvh] w-full items-center justify-center px-2"
       >
-        <div className="w-full max-w-[420px] pr-2 pb-2">
+        <div className="w-full max-w-[430px] pr-2 pb-2">
           <SketchBox
             variant="a"
             doubleFrame
@@ -780,30 +827,88 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           >
             <div className="flex flex-col gap-1.5">
               <h1 className="font-sketch text-2xl text-[var(--page-ink)]">
-                estúdio / admin
+                {isFirstRunSetup ? 'criar acesso do estúdio' : 'estúdio / admin'}
               </h1>
               <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-                Acesso exclusivo do artista para subir e organizar artes, fotos
-                e recomendações.
+                {isFirstRunSetup
+                  ? 'Primeiro acesso: defina um usuário e uma senha forte para proteger o painel do portfólio.'
+                  : 'Acesso exclusivo do artista para subir e organizar artes, fotos e recomendações.'}
               </p>
             </div>
 
             <SketchDivider orientation="horizontal" variant="b" dashed />
 
-            <button
-              type="button"
-              onClick={signInWithGoogle}
-              disabled={signingIn}
-              className="font-sketch inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2.5 border-2 border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 px-5 py-2.5 text-lg text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+            <form
+              onSubmit={handleAuthFormSubmit}
+              className="flex w-full flex-col gap-3.5 text-left"
             >
-              {signingIn ? 'entrando...' : 'entrar com Google'}
-            </button>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                  Usuário
+                </span>
+                <input
+                  type="text"
+                  autoComplete="username"
+                  value={loginUsername}
+                  onChange={(e) => setLoginUsername(e.target.value)}
+                  maxLength={64}
+                  placeholder="admin"
+                  className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                />
+              </label>
 
-            {authError && (
-              <p role="alert" className="text-xs text-[var(--page-accent)]">
-                {authError}
-              </p>
-            )}
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                  {isFirstRunSetup ? 'Senha (mín. 8 caracteres)' : 'Senha'}
+                </span>
+                <input
+                  type="password"
+                  autoComplete={
+                    isFirstRunSetup ? 'new-password' : 'current-password'
+                  }
+                  value={loginPassword}
+                  onChange={(e) => setLoginPassword(e.target.value)}
+                  maxLength={128}
+                  required
+                  className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                />
+              </label>
+
+              {isFirstRunSetup && (
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-medium text-[var(--page-ink-soft)]">
+                    Confirmar senha
+                  </span>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    maxLength={128}
+                    required
+                    className="min-h-[42px] w-full border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3 py-2 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                  />
+                </label>
+              )}
+
+              {combinedAuthError && (
+                <p role="alert" className="text-xs text-[var(--page-accent)]">
+                  {combinedAuthError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={signingIn}
+                className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 border-2 border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 px-5 py-2.5 text-lg text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+              >
+                {signingIn
+                  ? 'verificando...'
+                  : isFirstRunSetup
+                    ? 'definir senha e entrar'
+                    : 'entrar no estúdio'}
+              </button>
+            </form>
 
             <button
               type="button"
@@ -813,52 +918,6 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Voltar para o site</span>
             </button>
-          </SketchBox>
-        </div>
-      </section>
-    );
-  }
-
-  // 3) Sem permissão
-  if (!isAdmin) {
-    return (
-      <section
-        aria-label="Acesso restrito"
-        className="flex min-h-[64dvh] w-full items-center justify-center px-2"
-      >
-        <div className="w-full max-w-[440px] pr-2 pb-2">
-          <SketchBox
-            variant="c"
-            doubleFrame
-            crosshatchShadow
-            contentClassName="flex flex-col items-center gap-4 p-7 text-center sm:p-9"
-          >
-            <h1 className="font-sketch text-2xl text-[var(--page-ink)]">
-              acesso restrito
-            </h1>
-            <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-              A conta{' '}
-              <span className="text-[var(--page-ink)]">{user.email}</span> não
-              tem permissão de administrador neste portfólio.
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={signOutUser}
-                className="font-sketch inline-flex min-h-[42px] cursor-pointer items-center gap-2 border-2 border-[var(--page-ink)] px-4 py-1.5 text-base text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
-              >
-                <LogOut className="h-4 w-4" aria-hidden="true" />
-                <span>trocar conta</span>
-              </button>
-              <button
-                type="button"
-                onClick={onBackToSite}
-                className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 px-3 py-1.5 text-sm text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
-              >
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>Voltar ao site</span>
-              </button>
-            </div>
           </SketchBox>
         </div>
       </section>
@@ -900,7 +959,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           <h1 className="font-sketch text-2xl text-[var(--page-ink)] sm:text-[26px]">
             estúdio / admin
           </h1>
-          <p className="text-xs text-[var(--page-ink-soft)]">{user.email}</p>
+          <p className="text-xs text-[var(--page-ink-soft)]">
+            {username ?? 'admin'}
+          </p>
         </div>
 
         <div className="flex items-center gap-2.5">
