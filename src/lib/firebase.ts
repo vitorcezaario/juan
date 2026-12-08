@@ -33,6 +33,7 @@ const firebaseConfig = {
 export const ADMIN_EMAIL = 'juan.texugo.roxo@gmail.com';
 export const ADMIN_EMAILS = [
   'juan.texugo.roxo@gmail.com',
+  'juantexugoroxo@gmail.com',
   'kikocezario@gmail.com',
 ] as const;
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;

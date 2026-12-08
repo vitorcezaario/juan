@@ -61,10 +61,23 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const normalizedEmail = nextUser.email?.toLowerCase() ?? '';
+      const rawEmail =
+        nextUser.email ||
+        nextUser.providerData.find((provider) => provider.email)?.email ||
+        '';
+      const normalizedEmail = rawEmail.trim().toLowerCase();
+      const canonicalEmail = normalizedEmail.endsWith('@gmail.com')
+        ? `${normalizedEmail.split('@')[0].replace(/\./g, '')}@gmail.com`
+        : normalizedEmail;
       const isBootstrappedOwner =
         Boolean(nextUser.emailVerified) &&
-        ADMIN_EMAILS.some((email) => email.toLowerCase() === normalizedEmail);
+        ADMIN_EMAILS.some((email) => {
+          const lower = email.toLowerCase();
+          const canonicalAdmin = lower.endsWith('@gmail.com')
+            ? `${lower.split('@')[0].replace(/\./g, '')}@gmail.com`
+            : lower;
+          return lower === normalizedEmail || canonicalAdmin === canonicalEmail;
+        });
 
       let hasAdminRole = isBootstrappedOwner;
 
@@ -80,16 +93,21 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
             hasAdminRole = true;
           }
           const nextDisplayName = (nextUser.displayName ?? '').trim().slice(0, 100);
-          if (nextDisplayName && data.displayName !== nextDisplayName) {
-            await updateDoc(userRef, {
-              displayName: nextDisplayName,
+          const needsRoleUpgrade = isBootstrappedOwner && data.role !== 'admin';
+          const needsNameUpdate =
+            Boolean(nextDisplayName) && data.displayName !== nextDisplayName;
+          if (needsRoleUpgrade || needsNameUpdate) {
+            const patch: Record<string, unknown> = {
               updatedAt: serverTimestamp(),
-            });
+            };
+            if (needsNameUpdate) patch.displayName = nextDisplayName;
+            if (needsRoleUpgrade) patch.role = 'admin';
+            await updateDoc(userRef, patch);
           }
-        } else if (nextUser.email && nextUser.emailVerified) {
+        } else if (rawEmail && nextUser.emailVerified) {
           await setDoc(userRef, {
             uid: nextUser.uid,
-            email: nextUser.email.slice(0, 254),
+            email: rawEmail.slice(0, 254),
             displayName: (nextUser.displayName ?? '').trim().slice(0, 100),
             role: isBootstrappedOwner ? 'admin' : 'viewer',
             createdAt: serverTimestamp(),
@@ -134,7 +152,11 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
           `Domínio "${host}" ainda não está autorizado no Firebase. Adicione-o em Firebase Console > Authentication > Settings > Authorized domains.`,
         );
       } else {
-        setAuthError('Não foi possível entrar com o Google agora. Tente novamente.');
+        setAuthError(
+          code
+            ? `Não foi possível entrar com o Google (${code}). Tente novamente.`
+            : 'Não foi possível entrar com o Google agora. Tente novamente.',
+        );
       }
     } finally {
       setSigningIn(false);

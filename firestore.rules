@@ -39,6 +39,7 @@ service cloud.firestore {
         request.auth.token.email is string &&
         request.auth.token.email.lower() in [
           'juan.texugo.roxo@gmail.com',
+          'juantexugoroxo@gmail.com',
           'kikocezario@gmail.com'
         ];
     }
