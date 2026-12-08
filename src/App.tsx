@@ -21,6 +21,14 @@ type AppRoute = PageRoute | '/admin';
 
 const THEME_STORAGE_KEY = 'fr0ggyart-theme';
 
+const THEME_META_COLORS: Record<SiteTheme, string> = {
+  papel: '#F4F1EA',
+  bic: '#F2F4F8',
+  amarelo: '#F6CF1C',
+  creme: '#EAE1D0',
+  escuro: '#111010',
+};
+
 function resolveRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/admin') {
@@ -78,6 +86,10 @@ function AppShell() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', THEME_META_COLORS[theme]);
+    }
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -118,6 +130,7 @@ function AppShell() {
         {isLoading && (
           <LoadingScreen
             key={replayCount}
+            theme={theme}
             onComplete={handleLoadingComplete}
           />
         )}

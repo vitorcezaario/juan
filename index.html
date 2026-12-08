@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>fr0ggyArt</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="theme-color" content="#F8D11D" />
+    <meta name="theme-color" content="#F4F1EA" />
     <meta name="description" content="artes" />
     <meta property="og:site_name" content="fr0ggyArt" />
     <meta property="og:title" content="fr0ggyArt" />
@@ -16,6 +16,18 @@
     <meta name="twitter:title" content="fr0ggyArt" />
     <meta name="twitter:description" content="artes" />
     <meta name="twitter:image" content="/assets/aistudio/WhatsApp_Image_2026-11-27_at_09.31.24_b6d648c1.jpeg" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('fr0ggyart-theme');
+          if (t === 'papel' || t === 'bic' || t === 'amarelo' || t === 'creme' || t === 'escuro') {
+            document.documentElement.dataset.theme = t;
+          } else {
+            document.documentElement.dataset.theme = 'papel';
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link
       rel="preload"
       as="image"
@@ -29,7 +41,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[var(--page-bg)] text-[var(--page-ink)] antialiased selection:bg-[#F8D11D] selection:text-[#2A1203]">
+  <body class="bg-[var(--page-bg)] text-[var(--page-ink)] antialiased selection:bg-[var(--page-accent-soft)] selection:text-[var(--page-ink)]">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
