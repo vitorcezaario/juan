@@ -1,8 +1,3 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { RotateCcw } from 'lucide-react';
@@ -12,6 +7,7 @@ import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
+import { prefetchPublicPortfolio } from './lib/portfolioData';
 import { AdminPage } from './pages/AdminPage';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
@@ -96,6 +92,10 @@ function AppShell() {
       // Ignora erro de armazenamento
     }
   }, [theme]);
+
+  useEffect(() => {
+    void prefetchPublicPortfolio();
+  }, []);
 
   useEffect(() => {
     const handlePopState = () => {
@@ -246,7 +246,7 @@ function AppShell() {
               exit={
                 prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }
               }
-              transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
               className="w-full"
             >
               {currentRoute === '/admin' ? (

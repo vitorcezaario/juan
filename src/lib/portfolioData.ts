@@ -9,6 +9,7 @@ import {
   syncMediaPublished,
   uploadImageToMediaCollection,
 } from './mediaStore';
+import { preloadImageSources } from './artworkManifest';
 import type { SketchVariant } from '../components/SketchPrimitives';
 
 // Limites sincronizados com os validadores do servidor SQL
@@ -415,14 +416,257 @@ async function deleteStoredImageIfPresent(storagePath?: string): Promise<void> {
 }
 
 // ============================================================================
-// Assinaturas reativas via API SQL (públicas e admin)
+// Cache em memória + sessionStorage (stale-while-revalidate) + Bootstrap único
 // ============================================================================
-function subscribeCollectionEndpoint<
+const PUBLIC_CACHE_STORAGE_KEY = 'fr0ggyart-public-cache-v1';
+const CACHE_FRESH_TTL_MS = 20_000;
+
+interface PublicPortfolioCache {
+  artworks: ArtworkRecord[] | null;
+  photos: PhotoRecord[] | null;
+  recommendations: RecommendationRecord[] | null;
+  listening: ListeningSettingsRecord | null;
+  timestamps: {
+    artworks: number;
+    photos: number;
+    recommendations: number;
+    listening: number;
+  };
+}
+
+function readInitialSessionCache(): PublicPortfolioCache {
+  const empty: PublicPortfolioCache = {
+    artworks: null,
+    photos: null,
+    recommendations: null,
+    listening: null,
+    timestamps: {
+      artworks: 0,
+      photos: 0,
+      recommendations: 0,
+      listening: 0,
+    },
+  };
+  if (typeof window === 'undefined') return empty;
+  try {
+    const raw = window.sessionStorage.getItem(PUBLIC_CACHE_STORAGE_KEY);
+    if (!raw) return empty;
+    const parsed = JSON.parse(raw) as Partial<PublicPortfolioCache>;
+    return {
+      artworks: Array.isArray(parsed.artworks) ? parsed.artworks : null,
+      photos: Array.isArray(parsed.photos) ? parsed.photos : null,
+      recommendations: Array.isArray(parsed.recommendations)
+        ? parsed.recommendations
+        : null,
+      listening:
+        parsed.listening &&
+        typeof parsed.listening.listenbrainzUsername === 'string'
+          ? parsed.listening
+          : null,
+      // Marca timestamps como 0 para sempre revalidar em segundo plano após reload da página
+      timestamps: {
+        artworks: 0,
+        photos: 0,
+        recommendations: 0,
+        listening: 0,
+      },
+    };
+  } catch {
+    return empty;
+  }
+}
+
+const publicCache: PublicPortfolioCache = readInitialSessionCache();
+let bootstrapInFlight: Promise<void> | null = null;
+
+function persistSessionCache(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      PUBLIC_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        artworks: publicCache.artworks,
+        photos: publicCache.photos,
+        recommendations: publicCache.recommendations,
+        listening: publicCache.listening,
+      }),
+    );
+  } catch {
+    // Ignora caso sessionStorage esteja cheio ou bloqueado
+  }
+}
+
+function invalidatePublicTopicCache(
+  topic: PortfolioCollectionName | 'listening',
+): void {
+  publicCache.timestamps[topic] = 0;
+  notifyTopicChanged(topic);
+}
+
+export function getCachedPublishedArtworks(): ArtworkRecord[] {
+  return publicCache.artworks ?? [];
+}
+
+export function getCachedPublishedPhotos(): PhotoRecord[] {
+  return publicCache.photos ?? [];
+}
+
+export function getCachedPublishedRecommendations(): RecommendationRecord[] {
+  return publicCache.recommendations ?? [];
+}
+
+export function getCachedListeningSettings(): ListeningSettingsRecord | null {
+  return publicCache.listening;
+}
+
+/**
+ * Busca todo o conteúdo público em 1 única requisição paralela (/api/bootstrap)
+ * durante a tela de carregamento e pré-aquece as imagens principais no navegador.
+ */
+export function prefetchPublicPortfolio(): Promise<void> {
+  const now = Date.now();
+  const allFresh =
+    publicCache.artworks !== null &&
+    publicCache.photos !== null &&
+    publicCache.recommendations !== null &&
+    publicCache.listening !== null &&
+    now - publicCache.timestamps.artworks < CACHE_FRESH_TTL_MS &&
+    now - publicCache.timestamps.photos < CACHE_FRESH_TTL_MS &&
+    now - publicCache.timestamps.recommendations < CACHE_FRESH_TTL_MS &&
+    now - publicCache.timestamps.listening < CACHE_FRESH_TTL_MS;
+
+  if (allFresh) {
+    return Promise.resolve();
+  }
+
+  if (bootstrapInFlight) {
+    return bootstrapInFlight;
+  }
+
+  bootstrapInFlight = (async () => {
+    try {
+      const data = await apiFetch<{
+        artworks?: ArtworkRecord[];
+        photos?: PhotoRecord[];
+        recommendations?: RecommendationRecord[];
+        listening?: { listenbrainzUsername?: unknown };
+      }>('/api/bootstrap');
+
+      const ts = Date.now();
+      const artworks = sortRecords(
+        Array.isArray(data?.artworks) ? data.artworks : [],
+      );
+      const photos = sortRecords(
+        Array.isArray(data?.photos) ? data.photos : [],
+      );
+      const recommendations = sortRecords(
+        Array.isArray(data?.recommendations) ? data.recommendations : [],
+      );
+      const username =
+        typeof data?.listening?.listenbrainzUsername === 'string'
+          ? normalizeListenBrainzUsername(data.listening.listenbrainzUsername)
+          : '';
+
+      publicCache.artworks = artworks;
+      publicCache.photos = photos;
+      publicCache.recommendations = recommendations;
+      publicCache.listening = { listenbrainzUsername: username };
+      publicCache.timestamps.artworks = ts;
+      publicCache.timestamps.photos = ts;
+      publicCache.timestamps.recommendations = ts;
+      publicCache.timestamps.listening = ts;
+      persistSessionCache();
+
+      // Pré-aquece as primeiras imagens em paralelo enquanto o usuário ainda vê o loading ou navega
+      preloadImageSources([
+        ...artworks.slice(0, 3).map((a) => a.imageUrl),
+        ...photos.slice(0, 4).map((p) => p.imageUrl),
+        ...recommendations.slice(0, 6).map((r) => r.coverUrl),
+      ]);
+    } catch {
+      // Fallback silencioso: cada página ainda consulta seu endpoint individual
+    } finally {
+      bootstrapInFlight = null;
+    }
+  })();
+
+  return bootstrapInFlight;
+}
+
+// ============================================================================
+// Assinaturas reativas via API SQL (públicas com SWR + admin sempre fresco)
+// ============================================================================
+function subscribePublicCollection<
   T extends { id: string; sortOrder: number; createdAt?: number },
 >(
   topic: PortfolioCollectionName,
   endpoint: string,
-  requireAuth: boolean,
+  getCached: () => T[] | null,
+  setCached: (items: T[], ts: number) => void,
+  onData: (items: T[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  const cached = getCached();
+  if (cached !== null) {
+    onData(cached);
+  }
+
+  const load = async (forceFresh = false) => {
+    try {
+      if (!forceFresh && bootstrapInFlight) {
+        await bootstrapInFlight;
+        if (!active) return;
+        const afterBootstrap = getCached();
+        if (
+          afterBootstrap !== null &&
+          Date.now() - publicCache.timestamps[topic] < CACHE_FRESH_TTL_MS
+        ) {
+          onData(afterBootstrap);
+          return;
+        }
+      }
+
+      if (
+        !forceFresh &&
+        getCached() !== null &&
+        Date.now() - publicCache.timestamps[topic] < CACHE_FRESH_TTL_MS
+      ) {
+        return;
+      }
+
+      const url = forceFresh ? `${endpoint}?fresh=1` : endpoint;
+      const res = await apiFetch<{ items: T[] }>(url, {
+        cache: forceFresh ? 'no-store' : 'default',
+      });
+      if (!active) return;
+      const sorted = sortRecords(Array.isArray(res?.items) ? res.items : []);
+      setCached(sorted, Date.now());
+      persistSessionCache();
+      onData(sorted);
+    } catch (error) {
+      if (!active) return;
+      onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
+  void load(false);
+  const unsubscribeTopic = subscribeTopicChange(topic, () => {
+    void load(true);
+  });
+
+  return () => {
+    active = false;
+    unsubscribeTopic();
+  };
+}
+
+function subscribeAdminCollectionEndpoint<
+  T extends { id: string; sortOrder: number; createdAt?: number },
+>(
+  topic: PortfolioCollectionName,
+  endpoint: string,
   onData: (items: T[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
@@ -430,7 +674,10 @@ function subscribeCollectionEndpoint<
 
   const load = async () => {
     try {
-      const res = await apiFetch<{ items: T[] }>(endpoint, { requireAuth });
+      const res = await apiFetch<{ items: T[] }>(endpoint, {
+        requireAuth: true,
+        cache: 'no-store',
+      });
       if (!active) return;
       onData(sortRecords(Array.isArray(res?.items) ? res.items : []));
     } catch (error) {
@@ -454,10 +701,14 @@ export function subscribePublishedArtworks(
   onData: (items: ArtworkRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  return subscribeCollectionEndpoint(
+  return subscribePublicCollection(
     'artworks',
     '/api/artworks',
-    false,
+    () => publicCache.artworks,
+    (items, ts) => {
+      publicCache.artworks = items;
+      publicCache.timestamps.artworks = ts;
+    },
     onData,
     onError,
   );
@@ -467,10 +718,14 @@ export function subscribePublishedPhotos(
   onData: (items: PhotoRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  return subscribeCollectionEndpoint(
+  return subscribePublicCollection(
     'photos',
     '/api/photos',
-    false,
+    () => publicCache.photos,
+    (items, ts) => {
+      publicCache.photos = items;
+      publicCache.timestamps.photos = ts;
+    },
     onData,
     onError,
   );
@@ -480,10 +735,14 @@ export function subscribePublishedRecommendations(
   onData: (items: RecommendationRecord[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  return subscribeCollectionEndpoint(
+  return subscribePublicCollection(
     'recommendations',
     '/api/recommendations',
-    false,
+    () => publicCache.recommendations,
+    (items, ts) => {
+      publicCache.recommendations = items;
+      publicCache.timestamps.recommendations = ts;
+    },
     onData,
     onError,
   );
@@ -496,10 +755,9 @@ export function subscribeAllCollectionAdmin<
   onData: (items: T[]) => void,
   onError?: (error: Error) => void,
 ): () => void {
-  return subscribeCollectionEndpoint(
+  return subscribeAdminCollectionEndpoint(
     collectionName,
     `/api/admin/${collectionName}`,
-    true,
     onData,
     onError,
   );
@@ -545,7 +803,7 @@ export async function createArtwork(input: ArtworkInput): Promise<string> {
   });
 
   await syncMediaPublished(input.storagePath, Boolean(input.published));
-  notifyTopicChanged('artworks');
+  invalidatePublicTopicCache('artworks');
   return res.id;
 }
 
@@ -586,7 +844,7 @@ export async function updateArtwork(
   if (previousStoragePath && previousStoragePath !== nextStoragePath) {
     await deleteStoredImageIfPresent(previousStoragePath);
   }
-  notifyTopicChanged('artworks');
+  invalidatePublicTopicCache('artworks');
 }
 
 export async function deleteArtwork(item: ArtworkRecord): Promise<void> {
@@ -595,7 +853,7 @@ export async function deleteArtwork(item: ArtworkRecord): Promise<void> {
     requireAuth: true,
   });
   await deleteStoredImageIfPresent(item.storagePath);
-  notifyTopicChanged('artworks');
+  invalidatePublicTopicCache('artworks');
 }
 
 // ============================================================================
@@ -642,7 +900,7 @@ export async function createPhoto(input: PhotoInput): Promise<string> {
   });
 
   await syncMediaPublished(input.storagePath, Boolean(input.published));
-  notifyTopicChanged('photos');
+  invalidatePublicTopicCache('photos');
   return res.id;
 }
 
@@ -685,7 +943,7 @@ export async function updatePhoto(
   if (previousStoragePath && previousStoragePath !== nextStoragePath) {
     await deleteStoredImageIfPresent(previousStoragePath);
   }
-  notifyTopicChanged('photos');
+  invalidatePublicTopicCache('photos');
 }
 
 export async function deletePhoto(item: PhotoRecord): Promise<void> {
@@ -694,7 +952,7 @@ export async function deletePhoto(item: PhotoRecord): Promise<void> {
     requireAuth: true,
   });
   await deleteStoredImageIfPresent(item.storagePath);
-  notifyTopicChanged('photos');
+  invalidatePublicTopicCache('photos');
 }
 
 // ============================================================================
@@ -811,7 +1069,7 @@ export async function createRecommendation(
   await Promise.allSettled(
     mediaPaths.map((path) => syncMediaPublished(path, fields.published)),
   );
-  notifyTopicChanged('recommendations');
+  invalidatePublicTopicCache('recommendations');
   return res.id;
 }
 
@@ -836,7 +1094,7 @@ export async function updateRecommendation(
   await Promise.allSettled(
     removedPaths.map((path) => deleteStoredImageIfPresent(path)),
   );
-  notifyTopicChanged('recommendations');
+  invalidatePublicTopicCache('recommendations');
 }
 
 export async function syncRecommendationBandPhotos(
@@ -861,7 +1119,7 @@ export async function syncRecommendationBandPhotos(
   await Promise.allSettled(
     removedStoragePaths.map((refPath) => deleteStoredImageIfPresent(refPath)),
   );
-  notifyTopicChanged('recommendations');
+  invalidatePublicTopicCache('recommendations');
   return sanitized;
 }
 
@@ -890,7 +1148,7 @@ export async function syncRecommendationDiscography(
   await Promise.allSettled(
     removedStoragePaths.map((refPath) => deleteStoredImageIfPresent(refPath)),
   );
-  notifyTopicChanged('recommendations');
+  invalidatePublicTopicCache('recommendations');
   return sanitized;
 }
 
@@ -905,7 +1163,7 @@ export async function deleteRecommendation(
   await Promise.allSettled(
     mediaPaths.map((path) => deleteStoredImageIfPresent(path)),
   );
-  notifyTopicChanged('recommendations');
+  invalidatePublicTopicCache('recommendations');
 }
 
 // ============================================================================
@@ -930,7 +1188,7 @@ export async function togglePublished(
   await Promise.allSettled(
     paths.map((path) => syncMediaPublished(path, published)),
   );
-  notifyTopicChanged(collectionName);
+  invalidatePublicTopicCache(collectionName);
 }
 
 export async function swapItemsOrder(
@@ -963,7 +1221,7 @@ export async function swapItemsOrder(
     requireAuth: true,
     body: { order },
   });
-  notifyTopicChanged(collectionName);
+  invalidatePublicTopicCache(collectionName);
 }
 
 // ============================================================================
@@ -989,17 +1247,46 @@ export function subscribeListeningSettings(
 ): () => void {
   let active = true;
 
-  const load = async () => {
+  if (publicCache.listening !== null) {
+    onData(publicCache.listening);
+  }
+
+  const load = async (forceFresh = false) => {
     try {
+      if (!forceFresh && bootstrapInFlight) {
+        await bootstrapInFlight;
+        if (!active) return;
+        if (
+          publicCache.listening !== null &&
+          Date.now() - publicCache.timestamps.listening < CACHE_FRESH_TTL_MS
+        ) {
+          onData(publicCache.listening);
+          return;
+        }
+      }
+
+      if (
+        !forceFresh &&
+        publicCache.listening !== null &&
+        Date.now() - publicCache.timestamps.listening < CACHE_FRESH_TTL_MS
+      ) {
+        return;
+      }
+
       const data = await apiFetch<{ listenbrainzUsername?: unknown }>(
-        '/api/settings/listening',
+        forceFresh ? '/api/settings/listening?fresh=1' : '/api/settings/listening',
+        { cache: forceFresh ? 'no-store' : 'default' },
       );
       if (!active) return;
       const username =
         typeof data?.listenbrainzUsername === 'string'
           ? normalizeListenBrainzUsername(data.listenbrainzUsername)
           : '';
-      onData({ listenbrainzUsername: username });
+      const next = { listenbrainzUsername: username };
+      publicCache.listening = next;
+      publicCache.timestamps.listening = Date.now();
+      persistSessionCache();
+      onData(next);
     } catch (error) {
       if (!active) return;
       if (onError) {
@@ -1010,9 +1297,9 @@ export function subscribeListeningSettings(
     }
   };
 
-  void load();
+  void load(false);
   const unsubscribeTopic = subscribeTopicChange('listening', () => {
-    void load();
+    void load(true);
   });
 
   return () => {
@@ -1037,6 +1324,60 @@ export async function saveListeningSettings(rawUsername: string): Promise<string
       body: { listenbrainzUsername: normalized },
     },
   );
-  notifyTopicChanged('listening');
+  invalidatePublicTopicCache('listening');
   return res.listenbrainzUsername;
+}
+
+// ============================================================================
+// Backup completo em JSON (somente administrador autenticado)
+// ============================================================================
+export interface PortfolioBackupPayload {
+  schemaVersion: number;
+  exportedAt: string;
+  counts: {
+    artworks: number;
+    photos: number;
+    recommendations: number;
+  };
+  artworks: ArtworkRecord[];
+  photos: PhotoRecord[];
+  recommendations: RecommendationRecord[];
+  settings: {
+    listening: ListeningSettingsRecord;
+  };
+}
+
+export async function exportPortfolioBackupJson(): Promise<{
+  filename: string;
+  counts: PortfolioBackupPayload['counts'];
+}> {
+  const payload = await apiFetch<PortfolioBackupPayload>('/api/admin/export', {
+    requireAuth: true,
+    cache: 'no-store',
+  });
+
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+  const filename = `fr0ggyart-backup-${stamp}.json`;
+
+  const jsonText = JSON.stringify(payload, null, 2);
+  const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8' });
+  const blobUrl = URL.createObjectURL(blob);
+
+  try {
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  }
+
+  return {
+    filename,
+    counts: payload.counts,
+  };
 }

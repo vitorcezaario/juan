@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiFetch } from './apiClient';
+import { apiFetch, getAdminToken } from './apiClient';
 
 export const MEDIA_URL_PREFIX = 'media://';
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -41,10 +41,25 @@ export function extractMediaId(ref?: string | null): string | null {
   return VALID_ID_PATTERN.test(candidate) ? candidate : null;
 }
 
-export function getCachedMediaUrl(src?: string | null): string | null {
+export function getDirectMediaFileUrl(src?: string | null): string | null {
   if (!src) return null;
   if (!isMediaUrl(src)) return src;
-  return mediaCache.get(src) ?? null;
+  const mediaId = extractMediaId(src);
+  return mediaId ? `/api/media/${encodeURIComponent(mediaId)}/file` : null;
+}
+
+export function getCachedMediaUrl(
+  src?: string | null,
+  preferDirect = false,
+): string | null {
+  if (!src) return null;
+  if (!isMediaUrl(src)) return src;
+  const cached = mediaCache.get(src);
+  if (cached) return cached;
+  if (preferDirect || !getAdminToken()) {
+    return getDirectMediaFileUrl(src);
+  }
+  return null;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {
@@ -226,7 +241,10 @@ export async function uploadImageToMediaCollection(
   };
 }
 
-export async function resolveMediaUrl(src: string): Promise<string | null> {
+export async function resolveMediaUrl(
+  src: string,
+  preferDirect = false,
+): Promise<string | null> {
   if (!src) return null;
   if (!isMediaUrl(src)) return src;
 
@@ -235,6 +253,10 @@ export async function resolveMediaUrl(src: string): Promise<string | null> {
 
   const mediaId = extractMediaId(src);
   if (!mediaId) return null;
+
+  if (preferDirect || !getAdminToken()) {
+    return `/api/media/${encodeURIComponent(mediaId)}/file`;
+  }
 
   const existingRequest = inFlightRequests.get(src);
   if (existingRequest) {
@@ -265,17 +287,22 @@ export async function resolveMediaUrl(src: string): Promise<string | null> {
   return request;
 }
 
-export function useResolvedMediaUrl(src?: string | null): {
+export function useResolvedMediaUrl(
+  src?: string | null,
+  options?: { preferDirect?: boolean },
+): {
   resolvedUrl: string | null;
   loading: boolean;
 } {
+  const preferDirect = options?.preferDirect === true;
+
   const [state, setState] = useState<{
     source: string | null;
     resolvedUrl: string | null;
     loading: boolean;
   }>(() => {
     const normalized = src ?? null;
-    const immediate = getCachedMediaUrl(normalized);
+    const immediate = getCachedMediaUrl(normalized, preferDirect);
     return {
       source: normalized,
       resolvedUrl: immediate,
@@ -290,7 +317,7 @@ export function useResolvedMediaUrl(src?: string | null): {
       return;
     }
 
-    const immediate = getCachedMediaUrl(normalized);
+    const immediate = getCachedMediaUrl(normalized, preferDirect);
     if (immediate) {
       setState({ source: normalized, resolvedUrl: immediate, loading: false });
       return;
@@ -304,7 +331,7 @@ export function useResolvedMediaUrl(src?: string | null): {
     let cancelled = false;
     setState({ source: normalized, resolvedUrl: null, loading: true });
 
-    void resolveMediaUrl(normalized).then((url) => {
+    void resolveMediaUrl(normalized, preferDirect).then((url) => {
       if (!cancelled) {
         setState({ source: normalized, resolvedUrl: url, loading: false });
       }
@@ -313,10 +340,10 @@ export function useResolvedMediaUrl(src?: string | null): {
     return () => {
       cancelled = true;
     };
-  }, [src]);
+  }, [src, preferDirect]);
 
   if ((src ?? null) !== state.source) {
-    const immediate = getCachedMediaUrl(src);
+    const immediate = getCachedMediaUrl(src, preferDirect);
     return {
       resolvedUrl: immediate,
       loading: Boolean(src && isMediaUrl(src) && !immediate),

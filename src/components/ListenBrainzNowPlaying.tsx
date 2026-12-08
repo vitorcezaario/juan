@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { SketchBox } from './SketchPrimitives';
 import { DrawnVinylDisc } from './DrawnVinylDisc';
-import { subscribeListeningSettings } from '../lib/portfolioData';
+import {
+  getCachedListeningSettings,
+  subscribeListeningSettings,
+} from '../lib/portfolioData';
 
 interface ListeningTrack {
   title: string;
@@ -50,8 +53,11 @@ function formatRelativeTimePtBr(unixSeconds: number): string {
 }
 
 export function ListenBrainzNowPlaying() {
-  const [settingsReady, setSettingsReady] = useState(false);
-  const [configuredUsername, setConfiguredUsername] = useState('');
+  const initialSettings = getCachedListeningSettings();
+  const [settingsReady, setSettingsReady] = useState(initialSettings !== null);
+  const [configuredUsername, setConfiguredUsername] = useState(
+    initialSettings?.listenbrainzUsername ?? '',
+  );
   const [data, setData] = useState<ListeningResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [coverFailed, setCoverFailed] = useState(false);

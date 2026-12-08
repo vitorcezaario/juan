@@ -11,6 +11,7 @@ import {
 } from '../components/BandDossierModal';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
+  getCachedPublishedRecommendations,
   subscribePublishedRecommendations,
   type RecommendationCategory,
   type RecommendationRecord,
@@ -28,7 +29,7 @@ export function RecomendacoesPage() {
   const prefersReducedMotion = useReducedMotion();
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
-  >([]);
+  >(getCachedPublishedRecommendations);
   const [activeCategory, setActiveCategory] =
     useState<RecommendationCategory>('artist');
   const [selectedBand, setSelectedBand] = useState<BandDossierSlot | null>(

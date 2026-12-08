@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isMediaUrl, resolveMediaUrl } from './mediaStore';
+import { getDirectMediaFileUrl, isMediaUrl } from './mediaStore';
 
 export interface ArtworkManifestEntry {
   width: number;
@@ -96,67 +96,49 @@ function preloadSingleImage(url: string) {
 }
 
 /**
- * Pré-carrega e pré-decodifica silenciosamente as imagens vizinhas da galeria
- * durante tempo ocioso do navegador, escolhendo WebP lossless ou resolvendo media:// no Firestore.
+ * Pré-carrega e pré-decodifica em paralelo uma lista de URLs (incluindo media://
+ * servidas diretamente em binário via /api/media/:id/file).
+ */
+export function preloadImageSources(sources: Array<string | undefined>): void {
+  if (typeof window === 'undefined') return;
+  const validSources = sources.filter((src): src is string => Boolean(src));
+  if (validSources.length === 0) return;
+
+  const staticSources: string[] = [];
+
+  for (const src of validSources) {
+    if (isMediaUrl(src)) {
+      const directUrl = getDirectMediaFileUrl(src);
+      if (directUrl) {
+        preloadSingleImage(directUrl);
+      }
+    } else {
+      staticSources.push(src);
+    }
+  }
+
+  if (staticSources.length === 0) return;
+
+  void loadArtworkManifest().then((manifest) => {
+    const useWebp = detectWebpSupport();
+    for (const src of staticSources) {
+      const entry = manifest[src];
+      const optimalSrc = useWebp && entry?.webp ? entry.webp : src;
+      preloadSingleImage(optimalSrc);
+    }
+  });
+}
+
+/**
+ * Pré-carrega e pré-decodifica imagens vizinhas da galeria imediatamente para
+ * troca instantânea ao navegar entre quadros ou abas.
  */
 export function usePreloadGalleryImages(sources: Array<string | undefined>) {
   const key = sources.filter(Boolean).join('|');
 
   useEffect(() => {
-    const validSources = sources.filter((src): src is string => Boolean(src));
-    if (validSources.length === 0) return;
-
-    let cancelled = false;
-
-    const runPreload = async () => {
-      const manifest = await loadArtworkManifest();
-      if (cancelled) return;
-      const useWebp = detectWebpSupport();
-
-      for (const src of validSources) {
-        if (cancelled) return;
-        if (isMediaUrl(src)) {
-          const resolved = await resolveMediaUrl(src);
-          if (!cancelled && resolved) {
-            preloadSingleImage(resolved);
-          }
-          continue;
-        }
-        const entry = manifest[src];
-        const optimalSrc = useWebp && entry?.webp ? entry.webp : src;
-        preloadSingleImage(optimalSrc);
-      }
-    };
-
-    const idleWindow = window as Window & {
-      requestIdleCallback?: (
-        cb: () => void,
-        options?: { timeout: number },
-      ) => number;
-      cancelIdleCallback?: (id: number) => void;
-    };
-
-    if (typeof idleWindow.requestIdleCallback === 'function') {
-      const idleId = idleWindow.requestIdleCallback(
-        () => {
-          void runPreload();
-        },
-        { timeout: 600 },
-      );
-      return () => {
-        cancelled = true;
-        idleWindow.cancelIdleCallback?.(idleId);
-      };
-    }
-
-    const timerId = window.setTimeout(() => {
-      void runPreload();
-    }, 120);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
-    };
+    if (!key) return;
+    preloadImageSources(sources);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 }

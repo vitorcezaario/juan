@@ -351,11 +351,13 @@ export function getDb(): Promise<SqlDatabase> {
       const databaseUrl = resolveDatabaseUrl();
       let adapter: SqlDatabase;
 
+      const combinedDdl = SCHEMA_STATEMENTS.join(';\n');
+
       if (databaseUrl) {
         const pgConfig = normalizePostgresConnection(databaseUrl);
         const pool = new Pool({
           connectionString: pgConfig.connectionString,
-          max: process.env.VERCEL ? 3 : 8,
+          max: process.env.VERCEL ? 4 : 8,
           idleTimeoutMillis: 20_000,
           connectionTimeoutMillis: 10_000,
           ssl: pgConfig.ssl,
@@ -364,21 +366,32 @@ export function getDb(): Promise<SqlDatabase> {
           console.error('[db] Erro inesperado na conexão PostgreSQL:', err.message);
         });
         adapter = createPostgresAdapter(pool);
+
+        try {
+          // 1 único roundtrip usando protocolo simples (sem array de parâmetros)
+          await pool.query(combinedDdl);
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'erro desconhecido';
+          console.error('[db] Falha ao inicializar banco SQL:', reason);
+          throw new DatabaseConfigError(
+            'Não foi possível conectar ao banco PostgreSQL. Confira DATABASE_URL (usuário, senha e rede) nas variáveis de ambiente e faça Redeploy.',
+            'DB_CONNECTION_FAILED',
+          );
+        }
       } else {
         adapter = await createSqliteAdapter();
-      }
-
-      try {
-        for (const ddl of SCHEMA_STATEMENTS) {
-          await adapter.execute(ddl);
+        try {
+          for (const ddl of SCHEMA_STATEMENTS) {
+            await adapter.execute(ddl);
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'erro desconhecido';
+          console.error('[db] Falha ao inicializar banco SQLite:', reason);
+          throw new DatabaseConfigError(
+            'Não foi possível inicializar o banco SQLite local.',
+            'DB_CONNECTION_FAILED',
+          );
         }
-      } catch (err) {
-        const reason = err instanceof Error ? err.message : 'erro desconhecido';
-        console.error('[db] Falha ao inicializar banco SQL:', reason);
-        throw new DatabaseConfigError(
-          'Não foi possível conectar ao banco PostgreSQL. Confira DATABASE_URL (usuário, senha e rede) nas variáveis de ambiente e faça Redeploy.',
-          'DB_CONNECTION_FAILED',
-        );
       }
 
       return adapter;

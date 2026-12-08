@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Download,
   Eye,
   EyeOff,
   LogOut,
@@ -35,6 +36,7 @@ import {
   deleteArtwork,
   deletePhoto,
   deleteRecommendation,
+  exportPortfolioBackupJson,
   extractImageDimensionsFromFile,
   FIELD_LIMITS,
   subscribeAllCollectionAdmin,
@@ -168,6 +170,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportingBackup, setExportingBackup] = useState(false);
 
   // =========================================================================
   // Estado exclusivo do fluxo por etapas da aba ARTISTAS (com rascunho Manter/Descartar)
@@ -964,7 +967,36 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-end">
+          <button
+            type="button"
+            disabled={exportingBackup}
+            onClick={async () => {
+              if (exportingBackup) return;
+              setExportingBackup(true);
+              setLoadError(null);
+              setStatusMessage(null);
+              try {
+                const { counts: exportedCounts } =
+                  await exportPortfolioBackupJson();
+                setStatusMessage(
+                  `Backup JSON exportado (${exportedCounts.artworks} artes, ${exportedCounts.photos} fotos, ${exportedCounts.recommendations} recomendações).`,
+                );
+              } catch (err) {
+                setLoadError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Não foi possível exportar o backup JSON.',
+                );
+              } finally {
+                setExportingBackup(false);
+              }
+            }}
+            className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)]/35 px-3.5 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-wait disabled:opacity-60"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>{exportingBackup ? 'Exportando...' : 'Backup JSON'}</span>
+          </button>
           <button
             type="button"
             onClick={() => {

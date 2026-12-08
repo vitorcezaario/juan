@@ -9,6 +9,7 @@ import {
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
+  getCachedPublishedPhotos,
   subscribePublishedPhotos,
   type PhotoRecord,
 } from '../lib/portfolioData';
@@ -33,7 +34,7 @@ const TAPE_PATTERN = [
 
 export function FotosPage() {
   const prefersReducedMotion = useReducedMotion();
-  const [photos, setPhotos] = useState<PhotoRecord[]>([]);
+  const [photos, setPhotos] = useState<PhotoRecord[]>(getCachedPublishedPhotos);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [direction, setDirection] = useState(1);
   const touchStartXRef = useRef<number | null>(null);

@@ -10,6 +10,7 @@ import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
+  getCachedPublishedArtworks,
   subscribePublishedArtworks,
   type ArtworkRecord,
 } from '../lib/portfolioData';
@@ -120,7 +121,9 @@ function getAdaptiveMuralFrame(
 export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const prefersReducedMotion = useReducedMotion();
   const { isAdmin } = useAdminAuth();
-  const [artworks, setArtworks] = useState<ArtworkRecord[]>([]);
+  const [artworks, setArtworks] = useState<ArtworkRecord[]>(
+    getCachedPublishedArtworks,
+  );
   const [measuredDims, setMeasuredDims] = useState<
     Record<string, { width: number; height: number }>
   >({});

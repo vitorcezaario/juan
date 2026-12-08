@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import type { SiteTheme } from './ThemeMenu';
 
-const LOADING_IMAGE_SRC =
-  '/assets/aistudio/WhatsApp_Image_2026-11-27_at_09.31.24_b6d648c1.jpeg';
+const LOADING_IMAGE_SRC = '/assets/art/loading-character.jpeg';
 
 /**
  * RGB normalizado (0..1 em sRGB) correspondente a --page-ink de cada tema,
@@ -29,7 +28,7 @@ interface LoadingScreenProps {
 export function LoadingScreen({
   theme,
   onComplete,
-  durationMs = 2500,
+  durationMs = 1500,
 }: LoadingScreenProps) {
   const prefersReducedMotion = useReducedMotion() === true;
   const [progress, setProgress] = useState(0);
@@ -61,9 +60,8 @@ export function LoadingScreen({
       );
     };
 
-    scheduleBlink(480, 185);
-    scheduleBlink(1320, 185);
-    scheduleBlink(2020, 165);
+    scheduleBlink(380, 175);
+    scheduleBlink(1020, 175);
 
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
@@ -96,7 +94,7 @@ export function LoadingScreen({
           () => {
             onComplete();
           },
-          prefersReducedMotion ? 160 : 260,
+          prefersReducedMotion ? 100 : 140,
         );
       }
     };
@@ -120,11 +118,11 @@ export function LoadingScreen({
       initial={{ opacity: 1, y: 0 }}
       exit={
         prefersReducedMotion
-          ? { opacity: 0, transition: { duration: 0.28 } }
+          ? { opacity: 0, transition: { duration: 0.22 } }
           : {
               y: '-100%',
               transition: {
-                duration: 0.55,
+                duration: 0.42,
                 ease: [0.22, 1, 0.36, 1],
               },
             }

@@ -16,9 +16,9 @@ interface GalleryArtworkImageProps {
 
 /**
  * Renderizador performático sem perda de qualidade para artes originais da galeria:
- * - Resolve referências media:// armazenadas no Firestore com cache em sessão
+ * - Resolve referências media:// servidas em binário com cache de navegador
  * - Entrega variante WebP matematicamente lossless via <picture> quando gerada no build
- * - Injeta width/height intrínsecos (do Firestore ou manifesto) para evitar layout shift (CLS = 0)
+ * - Injeta width/height intrínsecos para evitar layout shift (CLS = 0)
  * - Decodificação assíncrona com transição suave e exibição imediata se já estiver em cache
  */
 export function GalleryArtworkImage({
@@ -33,7 +33,7 @@ export function GalleryArtworkImage({
   onDimensionsLoaded,
 }: GalleryArtworkImageProps) {
   const entry = useArtworkManifestEntry(src);
-  const { resolvedUrl } = useResolvedMediaUrl(src);
+  const { resolvedUrl } = useResolvedMediaUrl(src, { preferDirect: true });
   const imgRef = useRef<HTMLImageElement | null>(null);
   const onDimensionsLoadedRef = useRef(onDimensionsLoaded);
   onDimensionsLoadedRef.current = onDimensionsLoaded;
@@ -86,7 +86,7 @@ export function GalleryArtworkImage({
           }
         }}
         onError={() => setLoadedSrc(resolvedUrl)}
-        className={`${className} transition-opacity duration-200 ${
+        className={`${className} transition-opacity duration-100 ${
           isLoaded ? 'opacity-100' : 'opacity-0'
         }`}
       />

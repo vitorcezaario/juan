@@ -35,13 +35,6 @@ async function startServer() {
       }),
     );
     app.use(
-      '/src/assets',
-      express.static(path.join(distDir, 'src', 'assets'), {
-        maxAge: '1y',
-        immutable: true,
-      }),
-    );
-    app.use(
       express.static(distDir, {
         setHeaders(res, filePath) {
           if (filePath.endsWith('artwork-manifest.json')) {

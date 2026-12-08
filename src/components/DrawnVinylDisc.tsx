@@ -1,5 +1,4 @@
-const UPLOADED_VINYL_SRC =
-  '/assets/aistudio/566b10c1-15de-4f1d-95f8-04530e845c19_47c03bf3.jpg';
+const UPLOADED_VINYL_SRC = '/assets/art/vinyl-disc.jpg';
 
 interface DrawnVinylDiscProps {
   /** Sombra mais leve para miniaturas */

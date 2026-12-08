@@ -267,6 +267,58 @@ export function createApiRouter(): Router {
     next();
   });
 
+  const setPublicListCache = (req: express.Request, res: Response) => {
+    if (req.query.fresh === '1') {
+      res.setHeader('Cache-Control', 'no-store');
+    } else {
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=10, s-maxage=30, stale-while-revalidate=180',
+      );
+    }
+  };
+
+  // ===========================================================================
+  // Bootstrap público (1 única requisição paralela para artes, fotos, recomendações e escuta)
+  // ===========================================================================
+  router.get('/bootstrap', async (req, res) => {
+    try {
+      const db = await getDb();
+      const [artworkRows, photoRows, recRows, listeningRow] = await Promise.all([
+        db.query(
+          'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.queryOne<{ listenbrainz_username: string }>(
+          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+          ['listening'],
+        ),
+      ]);
+
+      setPublicListCache(req, res);
+      res.json({
+        artworks: artworkRows.map(mapArtworkRow),
+        photos: photoRows.map(mapPhotoRow),
+        recommendations: recRows.map(mapRecommendationRow),
+        listening: {
+          listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
+        },
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/bootstrap',
+        'Erro ao carregar dados do portfólio.',
+        error,
+      );
+    }
+  });
+
   // ===========================================================================
   // Autenticação administrativa (scrypt + sessões Bearer no SQL)
   // ===========================================================================
@@ -406,14 +458,14 @@ export function createApiRouter(): Router {
   // ===========================================================================
   // Configurações públicas de escuta
   // ===========================================================================
-  router.get('/settings/listening', async (_req, res) => {
+  router.get('/settings/listening', async (req, res) => {
     try {
       const db = await getDb();
       const row = await db.queryOne<{ listenbrainz_username: string }>(
         'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
         ['listening'],
       );
-      res.setHeader('Cache-Control', 'no-cache');
+      setPublicListCache(req, res);
       res.json({
         listenbrainzUsername: row?.listenbrainz_username ?? '',
       });
@@ -452,6 +504,76 @@ export function createApiRouter(): Router {
   // ===========================================================================
   // Mídia (upload / resolução segura / publicação / remoção)
   // ===========================================================================
+  router.get('/media/:id/file', async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).end();
+        return;
+      }
+      const db = await getDb();
+      const row = await db.queryOne<{
+        data_url: string;
+        mime_type: string;
+        published: number;
+        updated_at: number;
+      }>(
+        'SELECT data_url, mime_type, published, updated_at FROM media_assets WHERE id = $1',
+        [id],
+      );
+      if (!row) {
+        res.status(404).end();
+        return;
+      }
+      const isPublished = toBool(row.published);
+      if (!isPublished) {
+        const session = await verifySessionToken(extractBearerToken(req));
+        if (!session) {
+          res.status(404).end();
+          return;
+        }
+      }
+
+      const etag = `"med-${id}-${Number(row.updated_at ?? 0)}"`;
+      if (isPublished && req.headers['if-none-match'] === etag) {
+        res.setHeader(
+          'Cache-Control',
+          'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800',
+        );
+        res.setHeader('ETag', etag);
+        res.status(304).end();
+        return;
+      }
+
+      const commaIdx = row.data_url.indexOf(',');
+      if (commaIdx < 0) {
+        res.status(500).end();
+        return;
+      }
+      const binary = Buffer.from(row.data_url.slice(commaIdx + 1), 'base64');
+      const allowedMime =
+        row.mime_type === 'image/png' ||
+        row.mime_type === 'image/jpeg' ||
+        row.mime_type === 'image/webp'
+          ? row.mime_type
+          : 'application/octet-stream';
+
+      res.setHeader('Content-Type', allowedMime);
+      res.setHeader('Content-Length', String(binary.length));
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('ETag', etag);
+      res.setHeader(
+        'Cache-Control',
+        isPublished
+          ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+          : 'private, no-store',
+      );
+      res.status(200).send(binary);
+    } catch {
+      res.status(500).end();
+    }
+  });
+
   router.get('/media/:id', async (req, res) => {
     try {
       const id = req.params.id;
@@ -483,7 +605,9 @@ export function createApiRouter(): Router {
       }
       res.setHeader(
         'Cache-Control',
-        toBool(row.published) ? 'public, max-age=3600' : 'no-store',
+        toBool(row.published)
+          ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+          : 'no-store',
       );
       res.json({
         id,
@@ -571,13 +695,13 @@ export function createApiRouter(): Router {
   // ===========================================================================
   // Artes (público + admin CRUD)
   // ===========================================================================
-  router.get('/artworks', async (_req, res) => {
+  router.get('/artworks', async (req, res) => {
     try {
       const db = await getDb();
       const rows = await db.query(
         'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
       );
-      res.setHeader('Cache-Control', 'no-cache');
+      setPublicListCache(req, res);
       res.json({ items: rows.map(mapArtworkRow) });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar artes.' });
@@ -740,13 +864,13 @@ export function createApiRouter(): Router {
   // ===========================================================================
   // Fotos (público + admin CRUD)
   // ===========================================================================
-  router.get('/photos', async (_req, res) => {
+  router.get('/photos', async (req, res) => {
     try {
       const db = await getDb();
       const rows = await db.query(
         'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
       );
-      res.setHeader('Cache-Control', 'no-cache');
+      setPublicListCache(req, res);
       res.json({ items: rows.map(mapPhotoRow) });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar fotos.' });
@@ -913,13 +1037,13 @@ export function createApiRouter(): Router {
   // ===========================================================================
   // Recomendações — Artistas & Álbuns (público + admin CRUD)
   // ===========================================================================
-  router.get('/recommendations', async (_req, res) => {
+  router.get('/recommendations', async (req, res) => {
     try {
       const db = await getDb();
       const rows = await db.query(
         'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
       );
-      res.setHeader('Cache-Control', 'no-cache');
+      setPublicListCache(req, res);
       res.json({ items: rows.map(mapRecommendationRow) });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar recomendações.' });
@@ -1133,6 +1257,60 @@ export function createApiRouter(): Router {
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Erro ao excluir recomendação.' });
+    }
+  });
+
+  // ===========================================================================
+  // Exportação JSON segura para backup administrativo (sem credenciais/sessões)
+  // ===========================================================================
+  router.get('/admin/export', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const [artworkRows, photoRows, recRows, listeningRow] = await Promise.all([
+        db.query(
+          'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.queryOne<{ listenbrainz_username: string }>(
+          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+          ['listening'],
+        ),
+      ]);
+
+      const artworks = artworkRows.map(mapArtworkRow);
+      const photos = photoRows.map(mapPhotoRow);
+      const recommendations = recRows.map(mapRecommendationRow);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        schemaVersion: 1,
+        exportedAt: new Date().toISOString(),
+        counts: {
+          artworks: artworks.length,
+          photos: photos.length,
+          recommendations: recommendations.length,
+        },
+        artworks,
+        photos,
+        recommendations,
+        settings: {
+          listening: {
+            listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
+          },
+        },
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/admin/export',
+        'Erro ao gerar backup JSON do portfólio.',
+        error,
+      );
     }
   });
 
