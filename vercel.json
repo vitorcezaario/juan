@@ -30,7 +30,7 @@
       ]
     },
     {
-      "source": "/assets/(?!art/|aistudio/)(.*)",
+      "source": "/assets/:file",
       "headers": [
         {
           "key": "Cache-Control",
