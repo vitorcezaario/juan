@@ -1,7 +1,7 @@
 import { motion, useReducedMotion } from 'motion/react';
 import { SketchDivider } from './SketchPrimitives';
 
-export type PageRoute = '/' | '/fotos' | '/recomendacoes';
+export type PageRoute = '/' | '/fotos' | '/recomendacoes' | '/recados';
 
 interface SiteNavProps {
   currentRoute: PageRoute;
@@ -12,6 +12,7 @@ const NAV_ITEMS: { route: PageRoute; label: string }[] = [
   { route: '/', label: 'artes' },
   { route: '/fotos', label: 'fotos' },
   { route: '/recomendacoes', label: 'recomendações' },
+  { route: '/recados', label: 'recados' },
 ];
 
 export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
@@ -21,7 +22,7 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
     <div className="flex w-full flex-col items-center">
       <nav
         aria-label="Páginas do site"
-        className="flex items-center justify-center gap-5 sm:gap-11"
+        className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 sm:gap-x-10"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = currentRoute === item.route;

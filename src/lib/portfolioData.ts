@@ -34,6 +34,9 @@ export const FIELD_LIMITS = {
   maxDiscography: 16,
   maxDimension: 20000,
   maxUploadBytes: 25 * 1024 * 1024,
+  guestbookAuthor: 48,
+  guestbookLocation: 48,
+  guestbookMessage: 280,
 } as const;
 
 const IMAGE_URL_PATTERN = /^(https:\/\/|\/|media:\/\/).+/;
@@ -61,6 +64,28 @@ export interface DiscographyItem {
   coverUrl?: string;
   storagePath?: string;
   listenUrl?: string;
+}
+
+export type PreviewTrackProvider = 'itunes' | 'deezer' | 'spotify' | 'soundcloud';
+
+export interface PreviewTrack {
+  provider: PreviewTrackProvider;
+  trackId?: string;
+  title: string;
+  artistName: string;
+  artworkUrl?: string;
+  audioUrl?: string;
+  embedUrl?: string;
+  sourceUrl?: string;
+}
+
+export interface SpotifyPreviewResolution {
+  primaryMatch: PreviewTrack | null;
+  candidates: PreviewTrack[];
+  spotifyFallback: PreviewTrack;
+  resolvedTitle: string;
+  resolvedArtist: string;
+  matchedVia: 'odesli' | 'search' | 'fallback';
 }
 
 export interface ArtworkRecord {
@@ -116,6 +141,7 @@ export interface RecommendationRecord {
   bandLinks?: ExternalLinkItem[];
   bandPhotos?: MediaPhotoItem[];
   discography?: DiscographyItem[];
+  previewTrack?: PreviewTrack | null;
   width: number;
   height: number;
   variant: SketchVariant;
@@ -123,6 +149,28 @@ export interface RecommendationRecord {
   published: boolean;
   createdAt?: number;
   updatedAt?: number;
+}
+
+export type SignatureStroke = Array<[number, number]>;
+
+export interface GuestbookEntryRecord {
+  id: string;
+  author: string;
+  location?: string;
+  message: string;
+  signatureStrokes: SignatureStroke[];
+  variant: SketchVariant;
+  published: boolean;
+  createdAt: number;
+}
+
+export interface GuestbookSubmissionInput {
+  author: string;
+  location?: string;
+  message: string;
+  signatureStrokes?: SignatureStroke[];
+  variant?: SketchVariant;
+  website?: string;
 }
 
 export type PortfolioCollectionName =
@@ -988,6 +1036,7 @@ export interface RecommendationInput {
   bandLinks?: ExternalLinkItem[];
   bandPhotos?: MediaPhotoItem[];
   discography?: DiscographyItem[];
+  previewTrack?: PreviewTrack | null;
   width: number;
   height: number;
   variant: SketchVariant;
@@ -1059,6 +1108,7 @@ function buildRecommendationFields(input: RecommendationInput) {
     bandLinks,
     bandPhotos,
     discography,
+    previewTrack: input.previewTrack ?? null,
     width: clampDimension(input.width),
     height: clampDimension(input.height),
     variant: sanitizeVariant(input.variant),
@@ -1350,10 +1400,12 @@ export interface PortfolioBackupPayload {
     artworks: number;
     photos: number;
     recommendations: number;
+    guestbook?: number;
   };
   artworks: ArtworkRecord[];
   photos: PhotoRecord[];
   recommendations: RecommendationRecord[];
+  guestbook?: GuestbookEntryRecord[];
   settings: {
     listening: ListeningSettingsRecord;
   };
@@ -1392,4 +1444,217 @@ export async function exportPortfolioBackupJson(): Promise<{
     filename,
     counts: payload.counts,
   };
+}
+
+// ============================================================================
+// Prévias musicais (resolução Spotify -> iTunes/Deezer + busca + renovação Deezer)
+// ============================================================================
+export async function resolveSpotifyPreview(
+  url: string,
+  artistHint = '',
+): Promise<SpotifyPreviewResolution> {
+  return apiFetch<SpotifyPreviewResolution>(
+    '/api/admin/music-preview/resolve-spotify',
+    {
+      method: 'POST',
+      requireAuth: true,
+      cache: 'no-store',
+      body: { url: url.trim(), artistHint: artistHint.trim() },
+    },
+  );
+}
+
+export async function resolveSoundCloudPreview(
+  url: string,
+  artistHint = '',
+  titleHint = '',
+): Promise<PreviewTrack> {
+  const res = await apiFetch<{ track: PreviewTrack }>(
+    '/api/admin/music-preview/resolve-soundcloud',
+    {
+      method: 'POST',
+      requireAuth: true,
+      cache: 'no-store',
+      body: {
+        url: url.trim(),
+        artistHint: artistHint.trim(),
+        titleHint: titleHint.trim(),
+      },
+    },
+  );
+  return res.track;
+}
+
+export async function searchMusicPreviews(
+  query: string,
+  artistHint = '',
+): Promise<PreviewTrack[]> {
+  const params = new URLSearchParams({ q: query.trim() });
+  if (artistHint.trim()) params.set('artist', artistHint.trim());
+  const res = await apiFetch<{ items: PreviewTrack[] }>(
+    `/api/admin/music-preview/search?${params.toString()}`,
+    {
+      requireAuth: true,
+      cache: 'no-store',
+    },
+  );
+  return Array.isArray(res?.items) ? res.items : [];
+}
+
+export async function resolveDeezerPreviewAudio(trackId: string): Promise<{
+  audioUrl: string;
+  title: string;
+  artistName: string;
+  artworkUrl: string;
+}> {
+  return apiFetch<{
+    audioUrl: string;
+    title: string;
+    artistName: string;
+    artworkUrl: string;
+  }>(`/api/music-preview/deezer/${encodeURIComponent(trackId)}`, {
+    cache: 'default',
+  });
+}
+
+// ============================================================================
+// Caderno de recados e assinaturas (público + moderação administrativa)
+// ============================================================================
+let cachedPublishedGuestbook: GuestbookEntryRecord[] | null = null;
+
+export function hasCachedPublishedGuestbook(): boolean {
+  return cachedPublishedGuestbook !== null;
+}
+
+export function getCachedPublishedGuestbook(): GuestbookEntryRecord[] {
+  return cachedPublishedGuestbook ?? [];
+}
+
+export function subscribePublishedGuestbook(
+  onData: (items: GuestbookEntryRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  if (cachedPublishedGuestbook !== null) {
+    onData(cachedPublishedGuestbook);
+  }
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: GuestbookEntryRecord[] }>(
+        '/api/guestbook',
+        { cache: 'no-store' },
+      );
+      if (!active) return;
+      const items = Array.isArray(res?.items) ? res.items : [];
+      cachedPublishedGuestbook = items;
+      onData(items);
+    } catch (error) {
+      if (!active) return;
+      onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('guestbook', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export function subscribeAdminGuestbook(
+  onData: (items: GuestbookEntryRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: GuestbookEntryRecord[] }>(
+        '/api/admin/guestbook',
+        { requireAuth: true, cache: 'no-store' },
+      );
+      if (!active) return;
+      onData(Array.isArray(res?.items) ? res.items : []);
+    } catch (error) {
+      if (!active) return;
+      onError?.(error instanceof Error ? error : new Error(String(error)));
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('guestbook', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function submitGuestbookEntry(
+  input: GuestbookSubmissionInput,
+): Promise<{ entry: GuestbookEntryRecord | null; pendingApproval: boolean }> {
+  const res = await apiFetch<{
+    ok: boolean;
+    pendingApproval?: boolean;
+    entry?: GuestbookEntryRecord;
+    ignored?: boolean;
+  }>('/api/guestbook', {
+    method: 'POST',
+    cache: 'no-store',
+    body: {
+      author: clampString(input.author, FIELD_LIMITS.guestbookAuthor),
+      location: clampString(input.location, FIELD_LIMITS.guestbookLocation),
+      message: clampString(input.message, FIELD_LIMITS.guestbookMessage),
+      signatureStrokes: input.signatureStrokes ?? [],
+      variant: sanitizeVariant(input.variant),
+      website: input.website ?? '',
+    },
+  });
+
+  if (res?.entry) {
+    if (res.entry.published) {
+      cachedPublishedGuestbook = [
+        res.entry,
+        ...(cachedPublishedGuestbook ?? []).filter(
+          (item) => item.id !== res.entry?.id,
+        ),
+      ];
+    }
+    notifyTopicChanged('guestbook');
+    return {
+      entry: res.entry,
+      pendingApproval: Boolean(res.pendingApproval ?? !res.entry.published),
+    };
+  }
+  return { entry: null, pendingApproval: true };
+}
+
+export async function toggleGuestbookEntryPublished(
+  id: string,
+  published: boolean,
+): Promise<void> {
+  await apiFetch(`/api/guestbook/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { published },
+  });
+  cachedPublishedGuestbook = null;
+  notifyTopicChanged('guestbook');
+}
+
+export async function deleteGuestbookEntry(id: string): Promise<void> {
+  await apiFetch(`/api/guestbook/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+  cachedPublishedGuestbook = null;
+  notifyTopicChanged('guestbook');
 }

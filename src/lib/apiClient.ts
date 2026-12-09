@@ -2,7 +2,8 @@ type CollectionTopic =
   | 'artworks'
   | 'photos'
   | 'recommendations'
-  | 'listening';
+  | 'listening'
+  | 'guestbook';
 
 let memoryAdminToken: string | null = null;
 const unauthorizedListeners = new Set<() => void>();

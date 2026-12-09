@@ -11,6 +11,7 @@ import { prefetchPublicPortfolio } from './lib/portfolioData';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
+import { RecadosPage } from './pages/RecadosPage';
 
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
@@ -38,6 +39,9 @@ function resolveRoute(pathname: string): AppRoute {
   }
   if (normalized === '/recomendacoes') {
     return '/recomendacoes';
+  }
+  if (normalized === '/recados') {
+    return '/recados';
   }
   return '/';
 }
@@ -273,6 +277,8 @@ function AppShell() {
                 </Suspense>
               ) : currentRoute === '/recomendacoes' ? (
                 <RecomendacoesPage />
+              ) : currentRoute === '/recados' ? (
+                <RecadosPage />
               ) : currentRoute === '/fotos' ? (
                 <FotosPage />
               ) : (

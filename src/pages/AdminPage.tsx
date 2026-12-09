@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Check,
   Download,
   Eye,
   EyeOff,
@@ -35,13 +36,16 @@ import {
   createPhoto,
   createRecommendation,
   deleteArtwork,
+  deleteGuestbookEntry,
   deletePhoto,
   deleteRecommendation,
   exportPortfolioBackupJson,
   extractImageDimensionsFromFile,
   FIELD_LIMITS,
+  subscribeAdminGuestbook,
   subscribeAllCollectionAdmin,
   swapItemsOrder,
+  toggleGuestbookEntryPublished,
   togglePublished,
   updateArtwork,
   updatePhoto,
@@ -51,12 +55,16 @@ import {
   validateOptionalHttpsUrl,
   type ArtworkRecord,
   type ExternalLinkItem,
+  type GuestbookEntryRecord,
   type MediaPhotoItem,
   type PhotoRecord,
   type PortfolioCollectionName,
+  type PreviewTrack,
   type RecommendationCategory,
   type RecommendationRecord,
 } from '../lib/portfolioData';
+import { AdminPreviewTrackEditor } from '../components/AdminPreviewTrackEditor';
+import { SignatureSvg } from '../components/SignaturePad';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import type { PageRoute } from '../components/SiteNav';
 import {
@@ -81,12 +89,13 @@ interface AdminPageProps {
   onNavigate?: (route: PageRoute) => void;
 }
 
+type AdminTab = PortfolioCollectionName | 'guestbook';
 type AdminRecord = ArtworkRecord | PhotoRecord | RecommendationRecord;
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
 
 const SECTION_TABS: {
-  id: PortfolioCollectionName;
+  id: AdminTab;
   label: string;
   route: PageRoute;
   viewLabel: string;
@@ -98,6 +107,12 @@ const SECTION_TABS: {
     label: 'recomendações',
     route: '/recomendacoes',
     viewLabel: 'Ver recomendações',
+  },
+  {
+    id: 'guestbook',
+    label: 'recados',
+    route: '/recados',
+    viewLabel: 'Ver recados',
   },
 ];
 
@@ -161,8 +176,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [useRecoveryMode, setUseRecoveryMode] = useState(false);
   const [localAuthError, setLocalAuthError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] =
-    useState<PortfolioCollectionName>('artworks');
+  const [activeTab, setActiveTab] = useState<AdminTab>('artworks');
   const [recSubTab, setRecSubTab] =
     useState<RecommendationCategory>('artist');
   const [showListeningConfig, setShowListeningConfig] = useState(false);
@@ -172,6 +186,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [photos, setPhotos] = useState<PhotoRecord[]>([]);
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
+  >([]);
+  const [guestbookEntries, setGuestbookEntries] = useState<
+    GuestbookEntryRecord[]
   >([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -287,6 +304,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [albumListenUrl, setAlbumListenUrl] = useState('');
   const [albumLinks, setAlbumLinks] = useState<ExternalLinkItem[]>([]);
   const [albumPhotos, setAlbumPhotos] = useState<MediaPhotoItem[]>([]);
+  const [albumPreviewTrack, setAlbumPreviewTrack] =
+    useState<PreviewTrack | null>(null);
   const [albumStagedMediaPaths, setAlbumStagedMediaPaths] = useState<string[]>(
     [],
   );
@@ -335,11 +354,16 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       setRecommendations,
       () => setLoadError('Erro ao carregar recomendações do banco de dados.'),
     );
+    const unsubGuestbook = subscribeAdminGuestbook(
+      setGuestbookEntries,
+      () => setLoadError('Erro ao carregar recados do banco de dados.'),
+    );
 
     return () => {
       unsubArtworks();
       unsubPhotos();
       unsubRecs();
+      unsubGuestbook();
     };
   }, [authReady, isAdmin]);
 
@@ -378,6 +402,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlbumListenUrl('');
     setAlbumLinks([]);
     setAlbumPhotos([]);
+    setAlbumPreviewTrack(null);
     setAlbumStagedMediaPaths([]);
     setAlbumMediaSyncHint(null);
     setVariant('a');
@@ -566,6 +591,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlbumListenUrl(item.listenUrl ?? '');
     setAlbumLinks(item.bandLinks ?? []);
     setAlbumPhotos(item.bandPhotos ?? []);
+    setAlbumPreviewTrack(item.previewTrack ?? null);
     setVariant(item.variant);
     setPublished(item.published);
     setSimpleModalOpen(true);
@@ -748,6 +774,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           bandLinks: albumLinks,
           bandPhotos: albumPhotos,
           discography: [],
+          previewTrack: albumPreviewTrack,
           width: finalWidth,
           height: finalHeight,
           variant,
@@ -821,6 +848,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   };
 
   const handleReorder = async (visibleIndex: number, delta: -1 | 1) => {
+    if (activeTab === 'guestbook') return;
     const itemA = displayedItems[visibleIndex];
     const itemB = displayedItems[visibleIndex + delta];
     if (!itemA || !itemB) return;
@@ -842,6 +870,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     item: AdminRecord,
     nextPublished: boolean,
   ) => {
+    if (activeTab === 'guestbook') return;
     try {
       const storagePaths =
         activeTab === 'recommendations'
@@ -853,6 +882,38 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         error instanceof Error
           ? error.message
           : 'Erro ao alterar visibilidade.',
+      );
+    }
+  };
+
+  const handleToggleGuestbookPublished = async (
+    entry: GuestbookEntryRecord,
+    nextPublished: boolean,
+  ) => {
+    try {
+      await toggleGuestbookEntryPublished(entry.id, nextPublished);
+      setStatusMessage(
+        nextPublished
+          ? 'Recado aprovado e publicado no caderno.'
+          : 'Recado ocultado do caderno.',
+      );
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao alterar visibilidade do recado.',
+      );
+    }
+  };
+
+  const handleDeleteGuestbook = async (entry: GuestbookEntryRecord) => {
+    try {
+      await deleteGuestbookEntry(entry.id);
+      setConfirmDeleteId(null);
+      setStatusMessage('Recado excluído do caderno.');
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Erro ao excluir recado.',
       );
     }
   };
@@ -1126,10 +1187,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   }
 
   // 4) Estúdio remodelado: centralizado, limpo e dinâmico
-  const counts: Record<PortfolioCollectionName, number> = {
+  const counts: Record<AdminTab, number> = {
     artworks: artworks.length,
     photos: photos.length,
     recommendations: recommendations.length,
+    guestbook: guestbookEntries.length,
   };
 
   const addButtonLabel =
@@ -1142,6 +1204,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           : 'novo álbum';
 
   const handlePrimaryAddClick = () => {
+    if (activeTab === 'guestbook') return;
     if (activeTab === 'recommendations' && recSubTab === 'artist') {
       openNewArtistWizard();
     } else {
@@ -1191,7 +1254,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                 const { counts: exportedCounts } =
                   await exportPortfolioBackupJson();
                 setStatusMessage(
-                  `Backup JSON exportado (${exportedCounts.artworks} artes, ${exportedCounts.photos} fotos, ${exportedCounts.recommendations} recomendações).`,
+                  `Backup JSON exportado (${exportedCounts.artworks} artes, ${exportedCounts.photos} fotos, ${exportedCounts.recommendations} recomendações${typeof exportedCounts.guestbook === 'number' ? `, ${exportedCounts.guestbook} recados` : ''}).`,
                 );
               } catch (err) {
                 setLoadError(
@@ -1330,6 +1393,21 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               <span className="font-sans text-xs tabular-nums opacity-70">
                 {counts[tab.id]}
               </span>
+              {tab.id === 'guestbook' &&
+                guestbookEntries.some((entry) => !entry.published) && (
+                  <span
+                    className="font-sans text-[11px] font-medium tabular-nums text-[var(--page-accent)]"
+                    title="Recados aguardando aprovação"
+                  >
+                    ·{' '}
+                    {guestbookEntries.filter((entry) => !entry.published).length}{' '}
+                    pendente
+                    {guestbookEntries.filter((entry) => !entry.published)
+                      .length === 1
+                      ? ''
+                      : 's'}
+                  </span>
+                )}
               {isActive && (
                 <motion.span
                   layoutId="admin-main-tab-bar"
@@ -1391,6 +1469,29 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               );
             })}
           </div>
+        ) : activeTab === 'guestbook' ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-[var(--page-ink-soft)]">
+            <span>
+              {guestbookEntries.length}{' '}
+              {guestbookEntries.length === 1
+                ? 'recado recebido'
+                : 'recados recebidos'}
+            </span>
+            {(() => {
+              const pendingCount = guestbookEntries.filter(
+                (entry) => !entry.published,
+              ).length;
+              if (pendingCount === 0) return null;
+              return (
+                <span className="font-medium text-[var(--page-accent)]">
+                  · {pendingCount}{' '}
+                  {pendingCount === 1
+                    ? 'aguardando aprovação'
+                    : 'aguardando aprovação'}
+                </span>
+              );
+            })()}
+          </div>
         ) : (
           <span className="text-xs tabular-nums text-[var(--page-ink-soft)]">
             {displayedItems.length}{' '}
@@ -1415,14 +1516,16 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={handlePrimaryAddClick}
-            className="font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1 text-base whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
-          >
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            <span>{addButtonLabel}</span>
-          </button>
+          {activeTab !== 'guestbook' && (
+            <button
+              type="button"
+              onClick={handlePrimaryAddClick}
+              className="font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1 text-base whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>{addButtonLabel}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1512,7 +1615,144 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       )}
 
       {/* Lista centralizada e limpa */}
-      {displayedItems.length === 0 ? (
+      {activeTab === 'guestbook' ? (
+        guestbookEntries.length === 0 ? (
+          <div className="pr-2 pb-2">
+            <SketchBox
+              variant="c"
+              crosshatchShadow={false}
+              contentClassName="flex min-h-[220px] flex-col items-center justify-center gap-2 p-8 text-center"
+            >
+              <p className="font-sketch text-xl text-[var(--page-ink)]">
+                nenhum recado ainda
+              </p>
+              <p className="max-w-[340px] text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                Quando visitantes assinarem o caderno na aba Recados, os
+                bilhetes e rabiscos aparecerão aqui para moderação.
+              </p>
+            </SketchBox>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            {guestbookEntries.map((entry) => {
+              const isDeleting = confirmDeleteId === entry.id;
+              const dateLabel = entry.createdAt
+                ? new Intl.DateTimeFormat('pt-BR', {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                  }).format(new Date(entry.createdAt))
+                : '';
+              const meta = [
+                entry.location || null,
+                dateLabel || null,
+              ]
+                .filter(Boolean)
+                .join(' · ');
+
+              return (
+                <div key={entry.id} className="pr-1.5 pb-1.5">
+                  <SketchBox
+                    variant={entry.variant}
+                    crosshatchShadow={false}
+                    contentClassName="flex flex-wrap items-start justify-between gap-3.5 p-3.5 sm:flex-nowrap"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <p className="font-sketch text-base text-[var(--page-ink)]">
+                          {entry.author}
+                        </p>
+                        {meta && (
+                          <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                            {meta}
+                          </span>
+                        )}
+                        <span
+                          className={`text-[11px] font-medium ${
+                            entry.published
+                              ? 'text-[var(--page-ink-soft)]'
+                              : 'text-[var(--page-accent)]'
+                          }`}
+                        >
+                          · {entry.published ? 'aprovado' : 'aguardando aprovação'}
+                        </span>
+                      </div>
+                      <p className="whitespace-pre-line text-xs leading-relaxed text-[var(--page-ink)]">
+                        {entry.message}
+                      </p>
+                      {entry.signatureStrokes.length > 0 && (
+                        <div className="pt-1">
+                          <SignatureSvg
+                            strokes={entry.signatureStrokes}
+                            label={`Assinatura de ${entry.author}`}
+                            className="h-10 w-full max-w-[180px]"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {!entry.published ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleToggleGuestbookPublished(entry, true)
+                          }
+                          aria-label={`Aprovar recado de ${entry.author}`}
+                          className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)] bg-[var(--page-ink)] px-3 py-1.5 text-xs font-medium whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Aprovar</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleToggleGuestbookPublished(entry, false)
+                          }
+                          aria-label="Ocultar recado do caderno"
+                          title="Ocultar do caderno"
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
+                        >
+                          <Eye className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+
+                      {isDeleting ? (
+                        <div className="flex items-center gap-1 pl-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteGuestbook(entry)}
+                            className="cursor-pointer bg-[var(--page-accent)] px-2.5 py-1 text-xs font-medium text-white"
+                          >
+                            confirmar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="cursor-pointer px-2 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                          >
+                            não
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(entry.id)}
+                          aria-label="Excluir recado"
+                          className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-accent)]"
+                        >
+                          <Trash2 className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  </SketchBox>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : displayedItems.length === 0 ? (
         <div className="pr-2 pb-2">
           <SketchBox
             variant="b"
@@ -1583,6 +1823,16 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               if (mediaCount > 0) {
                 secondaryParts.push(
                   `${mediaCount} ${mediaCount === 1 ? 'mídia' : 'mídias'}`,
+                );
+              }
+              if (rec.previewTrack) {
+                secondaryParts.push(
+                  rec.previewTrack.provider === 'itunes' ||
+                    rec.previewTrack.provider === 'deezer'
+                    ? 'prévia 30s'
+                    : rec.previewTrack.provider === 'spotify'
+                      ? 'player spotify'
+                      : 'player soundcloud',
                 );
               }
             }
@@ -2122,6 +2372,14 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                           />
                         </label>
                       </div>
+
+                      <AdminPreviewTrackEditor
+                        value={albumPreviewTrack}
+                        artistHint={albumArtist}
+                        spotifyUrlHint={albumSpotifyUrl}
+                        soundcloudUrlHint={albumSoundcloudUrl}
+                        onChange={setAlbumPreviewTrack}
+                      />
 
                       <LinksListEditor
                         title="Links extras"

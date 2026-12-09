@@ -4,6 +4,7 @@ import { SketchBox, SketchDivider } from '../components/SketchPrimitives';
 import { ListenBrainzNowPlaying } from '../components/ListenBrainzNowPlaying';
 import { DrawnVinylDisc } from '../components/DrawnVinylDisc';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
+import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import {
   BandDossierModal,
   SketchStars,
@@ -17,6 +18,16 @@ import {
   type RecommendationCategory,
   type RecommendationRecord,
 } from '../lib/portfolioData';
+import {
+  CardPreviewPlayButton,
+  MiniSketchEqualizer,
+} from '../components/CardPreviewPlayButton';
+import {
+  getPreviewTrackKey,
+  startPreviewFromGesture,
+  stopPreviewAudio,
+  usePreviewAudioState,
+} from '../lib/previewAudio';
 
 const RECOMMENDATION_TABS: {
   id: RecommendationCategory;
@@ -28,6 +39,7 @@ const RECOMMENDATION_TABS: {
 
 export function RecomendacoesPage() {
   const prefersReducedMotion = useReducedMotion();
+  const audioState = usePreviewAudioState();
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
   >(getCachedPublishedRecommendations);
@@ -52,6 +64,12 @@ export function RecomendacoesPage() {
     );
   }, []);
 
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+    };
+  }, []);
+
   const allSlots = useMemo<BandDossierSlot[]>(() => {
     return recommendations.map((rec) => ({
       id: rec.id,
@@ -73,6 +91,7 @@ export function RecomendacoesPage() {
       bandLinks: rec.bandLinks ?? [],
       bandPhotos: rec.bandPhotos ?? [],
       discography: rec.discography ?? [],
+      previewTrack: rec.previewTrack ?? null,
       rating: rec.rating,
     }));
   }, [recommendations]);
@@ -274,82 +293,196 @@ export function RecomendacoesPage() {
                           );
                         }
                       }
+                      const hasPreview = Boolean(item.previewTrack);
+                      const isDirectPreview = Boolean(
+                        item.previewTrack &&
+                          (item.previewTrack.provider === 'itunes' ||
+                            item.previewTrack.provider === 'deezer'),
+                      );
+                      const isThisCardActive = Boolean(
+                        isDirectPreview &&
+                          item.previewTrack &&
+                          audioState.activeKey ===
+                            getPreviewTrackKey(item.previewTrack),
+                      );
+                      const isThisCardPlaying =
+                        isThisCardActive && audioState.status === 'playing';
+                      const isThisCardLoading =
+                        isThisCardActive && audioState.status === 'loading';
+                      const cardProgressPct =
+                        isThisCardActive && audioState.duration > 0
+                          ? Math.max(
+                              0,
+                              Math.min(
+                                100,
+                                (audioState.currentTime / audioState.duration) *
+                                  100,
+                              ),
+                            )
+                          : 0;
+
+                      if (hasPreview && !isThisCardPlaying && !isThisCardLoading) {
+                        metaParts.push('prévia 30s');
+                      }
+
+                      const openCardDossier = () => {
+                        setSelectedBand(item);
+                        if (item.previewTrack) {
+                          if (!isThisCardPlaying && !isThisCardLoading) {
+                            startPreviewFromGesture(item.previewTrack);
+                          }
+                        } else {
+                          stopPreviewAudio();
+                        }
+                      };
 
                       return (
-                        <button
+                        <div
                           key={item.id}
-                          type="button"
-                          onClick={() => setSelectedBand(item)}
-                          aria-label={
-                            isAlbum
-                              ? `Abrir ficha do álbum ${heading}`
-                              : `Abrir ficha completa de ${heading}`
-                          }
-                          className="group flex cursor-pointer flex-col items-center gap-2.5 text-center transition-transform duration-150 hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
+                          className="group relative flex flex-col items-center gap-2.5 text-center transition-transform duration-150 hover:-translate-y-0.5"
                         >
-                          {/* Capa quadrada (com vinil desenhado espiando na aba de álbuns) */}
+                          {/* Área da capa + botão de abrir ficha + botão animado de Play/Pause como irmãos semânticos */}
                           <div
                             className={`relative aspect-square w-full ${
                               isAlbum ? 'pr-4 sm:pr-5' : ''
                             }`}
                           >
-                            {isAlbum && (
-                              <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[4%] -translate-y-1/2 transition-transform duration-200 ease-out group-hover:translate-x-[14%] group-hover:rotate-[10deg] motion-reduce:transition-none motion-reduce:group-hover:rotate-0"
+                            <button
+                              type="button"
+                              onClick={openCardDossier}
+                              aria-label={
+                                isAlbum
+                                  ? `Abrir ficha do álbum ${heading}`
+                                  : `Abrir ficha completa de ${heading}`
+                              }
+                              className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
+                            >
+                              {isAlbum && (
+                                <div
+                                  aria-hidden="true"
+                                  className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[4%] -translate-y-1/2 transition-transform duration-200 ease-out group-hover:translate-x-[14%] group-hover:rotate-[10deg] motion-reduce:transition-none motion-reduce:group-hover:rotate-0 ${
+                                    isThisCardPlaying ? 'translate-x-[14%]' : ''
+                                  }`}
+                                >
+                                  <div
+                                    className={`h-full w-full ${
+                                      isThisCardPlaying && !prefersReducedMotion
+                                        ? 'animate-[spin_9s_linear_infinite]'
+                                        : ''
+                                    }`}
+                                  >
+                                    <DrawnVinylDisc compact />
+                                  </div>
+                                </div>
+                              )}
+
+                              <TactilePaperTilt
+                                maxTilt={3.5}
+                                className="relative z-10 h-full w-full"
                               >
-                                <DrawnVinylDisc compact />
+                                <SketchBox
+                                  variant={item.variant}
+                                  photoCorners
+                                  crosshatchShadow={false}
+                                  bleedHover
+                                  className="h-full w-full"
+                                  contentClassName="relative flex h-full w-full items-center justify-center overflow-hidden p-2 sm:p-2.5"
+                                >
+                                  {isAlbum && (
+                                    <div
+                                      aria-hidden="true"
+                                      className="pointer-events-none absolute top-1.5 bottom-1.5 left-2 z-20 w-[1.5px] bg-[var(--page-ink)]/18"
+                                    />
+                                  )}
+                                  {item.coverSrc ? (
+                                    <GalleryArtworkImage
+                                      src={item.coverSrc}
+                                      alt={heading}
+                                      width={item.width}
+                                      height={item.height}
+                                      sizes="(max-width: 640px) 44vw, 220px"
+                                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                    />
+                                  ) : (
+                                    <div className="h-full w-full bg-[var(--page-surface-inner)]/60" />
+                                  )}
+
+                                  {/* Barra fina de progresso de 30s na base interna da capa enquanto toca */}
+                                  {isThisCardActive &&
+                                    (isThisCardPlaying ||
+                                      audioState.status === 'paused') && (
+                                      <div
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute right-2 bottom-2 left-2 z-20 h-[3px] overflow-hidden bg-[var(--page-surface)]/75 sm:right-2.5 sm:bottom-2.5 sm:left-2.5"
+                                      >
+                                        <div
+                                          style={{
+                                            width: `${cardProgressPct}%`,
+                                          }}
+                                          className="h-full bg-[var(--page-accent)] transition-[width] duration-150 ease-linear"
+                                        />
+                                      </div>
+                                    )}
+                                </SketchBox>
+                              </TactilePaperTilt>
+                            </button>
+
+                            {/* Botão animado de Play/Pause fixado no canto inferior direito da capa */}
+                            {item.previewTrack && (
+                              <div
+                                className={`absolute bottom-3.5 z-20 sm:bottom-4 ${
+                                  isAlbum
+                                    ? 'right-7.5 sm:right-9'
+                                    : 'right-3.5 sm:right-4'
+                                }`}
+                              >
+                                <CardPreviewPlayButton
+                                  track={item.previewTrack}
+                                  artistLabel={heading}
+                                  onOpenFallback={openCardDossier}
+                                />
                               </div>
                             )}
-
-                            <div className="relative z-10 h-full w-full">
-                              <SketchBox
-                                variant={item.variant}
-                                photoCorners
-                                crosshatchShadow={false}
-                                bleedHover
-                                className="h-full w-full"
-                                contentClassName="relative flex h-full w-full items-center justify-center overflow-hidden p-2 sm:p-2.5"
-                              >
-                                {isAlbum && (
-                                  <div
-                                    aria-hidden="true"
-                                    className="pointer-events-none absolute top-1.5 bottom-1.5 left-2 z-20 w-[1.5px] bg-[var(--page-ink)]/18"
-                                  />
-                                )}
-                                {item.coverSrc ? (
-                                  <GalleryArtworkImage
-                                    src={item.coverSrc}
-                                    alt={heading}
-                                    width={item.width}
-                                    height={item.height}
-                                    sizes="(max-width: 640px) 44vw, 220px"
-                                    className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                                  />
-                                ) : (
-                                  <div className="h-full w-full bg-[var(--page-surface-inner)]/60" />
-                                )}
-                              </SketchBox>
-                            </div>
                           </div>
 
-                          {/* Título e metadados limpos abaixo da imagem */}
-                          <div className="flex w-full min-w-0 flex-col items-center gap-0.5 px-1">
-                            <p className="font-sketch w-full truncate text-[18px] leading-snug text-[var(--page-ink)] transition-colors group-hover:text-[var(--page-accent)]">
+                          {/* Título e metadados limpos abaixo da imagem (também clicáveis para abrir a ficha) */}
+                          <button
+                            type="button"
+                            onClick={openCardDossier}
+                            className="flex w-full min-w-0 cursor-pointer flex-col items-center gap-0.5 px-1 text-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                          >
+                            <p
+                              className={`font-sketch w-full truncate text-[18px] leading-snug transition-colors group-hover:text-[var(--page-accent)] ${
+                                isThisCardPlaying
+                                  ? 'text-[var(--page-accent)]'
+                                  : 'text-[var(--page-ink)]'
+                              }`}
+                            >
                               {heading}
                             </p>
-                            {metaParts.length > 0 && (
+                            {isThisCardPlaying ? (
+                              <p className="flex w-full items-center justify-center gap-1.5 truncate text-xs text-[var(--page-ink)]">
+                                <MiniSketchEqualizer />
+                                <span className="truncate">
+                                  {item.previewTrack?.title || 'tocando prévia'}
+                                </span>
+                              </p>
+                            ) : isThisCardLoading ? (
+                              <p className="w-full truncate text-xs text-[var(--page-ink-soft)]">
+                                carregando prévia...
+                              </p>
+                            ) : metaParts.length > 0 ? (
                               <p className="w-full truncate text-xs text-[var(--page-ink-soft)]">
                                 {metaParts.join(' · ')}
                               </p>
-                            )}
+                            ) : null}
                             {isAlbum && item.rating ? (
                               <div className="mt-0.5 scale-[0.82] opacity-85">
                                 <SketchStars count={5} filled={item.rating} />
                               </div>
                             ) : null}
-                          </div>
-                        </button>
+                          </button>
+                        </div>
                       );
                     })}
                   </div>

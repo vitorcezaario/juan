@@ -129,6 +129,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     band_links_json TEXT NOT NULL DEFAULT '[]',
     band_photos_json TEXT NOT NULL DEFAULT '[]',
     discography_json TEXT NOT NULL DEFAULT '[]',
+    preview_track_json TEXT NOT NULL DEFAULT '',
     width INTEGER NOT NULL,
     height INTEGER NOT NULL,
     variant TEXT NOT NULL DEFAULT 'a',
@@ -153,12 +154,24 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     listenbrainz_username TEXT NOT NULL DEFAULT '',
     updated_at BIGINT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS guestbook_entries (
+    id TEXT PRIMARY KEY,
+    author TEXT NOT NULL,
+    location TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    signature_strokes_json TEXT NOT NULL DEFAULT '[]',
+    variant TEXT NOT NULL DEFAULT 'a',
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_guestbook_pub_created ON guestbook_entries (published, created_at DESC)`,
 ];
 
 const PG_SAFE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS session_id TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS device_label TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS last_seen_at BIGINT NOT NULL DEFAULT 0`,
+  `ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS preview_track_json TEXT NOT NULL DEFAULT ''`,
 ];
 
 const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
@@ -173,6 +186,16 @@ const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   {
     name: 'last_seen_at',
     ddl: `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN last_seen_at BIGINT NOT NULL DEFAULT 0`,
+  },
+];
+
+const SQLITE_RECOMMENDATION_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'preview_track_json',
+    ddl: `ALTER TABLE recommendations ADD COLUMN preview_track_json TEXT NOT NULL DEFAULT ''`,
   },
 ];
 
@@ -447,6 +470,15 @@ export function getDb(): Promise<SqlDatabase> {
           const colNames = new Set(existingCols.map((c) => String(c.name)));
           for (const col of SQLITE_SESSION_COLUMNS) {
             if (!colNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingRecCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(recommendations)',
+          );
+          const recColNames = new Set(existingRecCols.map((c) => String(c.name)));
+          for (const col of SQLITE_RECOMMENDATION_COLUMNS) {
+            if (!recColNames.has(col.name)) {
               await adapter.execute(col.ddl);
             }
           }

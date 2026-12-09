@@ -1,4 +1,5 @@
-import express, { type Express, type Response, type Router } from 'express';
+import crypto from 'node:crypto';
+import express, { type Express, type Request, type Response, type Router } from 'express';
 import {
   checkAuthRateLimit,
   claimInitialAdminPassword,
@@ -31,6 +32,12 @@ import {
 import { DatabaseConfigError, getDb } from './db.ts';
 import { fetchLatestListenBrainzTrack } from './listenbrainz.ts';
 import {
+  parseSoundCloudUrl,
+  resolveDeezerTrackAudio,
+  resolveSpotifyToPreview,
+  searchPreviewTracks,
+} from './musicPreview.ts';
+import {
   clampDimension,
   clampSortOrder,
   clampString,
@@ -40,8 +47,11 @@ import {
   sanitizeDiscographyList,
   sanitizeLinkList,
   sanitizeMediaList,
+  sanitizePreviewTrack,
+  sanitizeSignatureStrokes,
   sanitizeVariant,
   SERVER_LIMITS,
+  validateGuestbookSubmission,
   validateImageUrl,
   validateListenBrainzUsername,
   validateMediaUploadPayload,
@@ -49,10 +59,88 @@ import {
   type SanitizedDiscItem,
   type SanitizedLink,
   type SanitizedMediaPhoto,
+  type SanitizedPreviewTrack,
+  type SignatureStroke,
 } from './validators.ts';
+
+const GUESTBOOK_RATE_WINDOW_MS = 15 * 60 * 1000;
+const GUESTBOOK_MAX_PER_WINDOW = 5;
+const GUESTBOOK_RATE_MAP_MAX = 500;
+const guestbookRateMap = new Map<string, number[]>();
+
+function hashGuestbookClientIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const rawIp = Array.isArray(forwarded)
+    ? forwarded[0]
+    : typeof forwarded === 'string'
+      ? forwarded.split(',')[0]
+      : req.ip || req.socket.remoteAddress || 'unknown';
+  return crypto
+    .createHash('sha256')
+    .update(`gb:${String(rawIp).trim()}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+function checkGuestbookRateLimit(req: Request): {
+  allowed: boolean;
+  retryAfterSeconds: number;
+} {
+  const key = hashGuestbookClientIp(req);
+  const now = Date.now();
+  const cutoff = now - GUESTBOOK_RATE_WINDOW_MS;
+  const recent = (guestbookRateMap.get(key) ?? []).filter((t) => t > cutoff);
+
+  if (recent.length >= GUESTBOOK_MAX_PER_WINDOW) {
+    const oldest = recent[0] ?? now;
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil((oldest + GUESTBOOK_RATE_WINDOW_MS - now) / 1000),
+    );
+    guestbookRateMap.set(key, recent);
+    return { allowed: false, retryAfterSeconds };
+  }
+
+  recent.push(now);
+  if (guestbookRateMap.has(key)) {
+    guestbookRateMap.delete(key);
+  }
+  guestbookRateMap.set(key, recent);
+  while (guestbookRateMap.size > GUESTBOOK_RATE_MAP_MAX) {
+    const firstKey = guestbookRateMap.keys().next().value;
+    if (firstKey === undefined) break;
+    guestbookRateMap.delete(firstKey);
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function mapGuestbookRow(row: Record<string, unknown>) {
+  const rawStrokes = safeJsonParseArray<unknown>(row.signature_strokes_json);
+  const signatureStrokes: SignatureStroke[] =
+    sanitizeSignatureStrokes(rawStrokes);
+  return {
+    id: String(row.id),
+    author: String(row.author ?? ''),
+    location: String(row.location ?? ''),
+    message: String(row.message ?? ''),
+    signatureStrokes,
+    variant: sanitizeVariant(row.variant),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+  };
+}
 
 function toBool(value: unknown): boolean {
   return value === true || value === 1 || value === '1';
+}
+
+function safeJsonParsePreviewTrack(raw: unknown): SanitizedPreviewTrack | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    return sanitizePreviewTrack(JSON.parse(raw));
+  } catch {
+    return null;
+  }
 }
 
 function mapArtworkRow(row: Record<string, unknown>) {
@@ -112,6 +200,7 @@ function mapRecommendationRow(row: Record<string, unknown>) {
     bandLinks: safeJsonParseArray<SanitizedLink>(row.band_links_json),
     bandPhotos: safeJsonParseArray<SanitizedMediaPhoto>(row.band_photos_json),
     discography: safeJsonParseArray<SanitizedDiscItem>(row.discography_json),
+    previewTrack: safeJsonParsePreviewTrack(row.preview_track_json),
     width: Number(row.width ?? 1200),
     height: Number(row.height ?? 1200),
     variant: sanitizeVariant(row.variant),
@@ -241,6 +330,7 @@ function parseRecommendationBody(body: unknown) {
       bandLinks: sanitizeLinkList(rec.bandLinks),
       bandPhotos: sanitizeMediaList(rec.bandPhotos),
       discography: sanitizeDiscographyList(rec.discography),
+      previewTrack: sanitizePreviewTrack(rec.previewTrack),
       width: clampDimension(rec.width),
       height: clampDimension(rec.height),
       variant: sanitizeVariant(rec.variant),
@@ -1290,13 +1380,13 @@ export function createApiRouter(): Router {
         `INSERT INTO recommendations (
           id, category, album, artist, year, city, members, cover_url, storage_path,
           rating, note, listen_url, spotify_url, soundcloud_url, instagram_url,
-          band_links_json, band_photos_json, discography_json,
+          band_links_json, band_photos_json, discography_json, preview_track_json,
           width, height, variant, sort_order, published, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9,
           $10, $11, $12, $13, $14, $15,
-          $16, $17, $18,
-          $19, $20, $21, $22, $23, $24, $25
+          $16, $17, $18, $19,
+          $20, $21, $22, $23, $24, $25, $26
         )`,
         [
           id,
@@ -1317,6 +1407,7 @@ export function createApiRouter(): Router {
           JSON.stringify(d.bandLinks),
           JSON.stringify(d.bandPhotos),
           JSON.stringify(d.discography),
+          d.previewTrack ? JSON.stringify(d.previewTrack) : '',
           d.width,
           d.height,
           d.variant,
@@ -1352,9 +1443,10 @@ export function createApiRouter(): Router {
           members = $6, cover_url = $7, storage_path = $8, rating = $9, note = $10,
           listen_url = $11, spotify_url = $12, soundcloud_url = $13, instagram_url = $14,
           band_links_json = $15, band_photos_json = $16, discography_json = $17,
-          width = $18, height = $19, variant = $20, sort_order = $21,
-          published = $22, updated_at = $23
-         WHERE id = $24`,
+          preview_track_json = $18,
+          width = $19, height = $20, variant = $21, sort_order = $22,
+          published = $23, updated_at = $24
+         WHERE id = $25`,
         [
           d.category,
           d.album,
@@ -1373,6 +1465,7 @@ export function createApiRouter(): Router {
           JSON.stringify(d.bandLinks),
           JSON.stringify(d.bandPhotos),
           JSON.stringify(d.discography),
+          d.previewTrack ? JSON.stringify(d.previewTrack) : '',
           d.width,
           d.height,
           d.variant,
@@ -1407,6 +1500,8 @@ export function createApiRouter(): Router {
         | ReturnType<typeof sanitizeDiscographyList>
         | undefined;
 
+      let sanitizedPreviewTrack: SanitizedPreviewTrack | null | undefined;
+
       if (typeof body.published === 'boolean') {
         values.push(body.published ? 1 : 0);
         updates.push(`published = $${values.length}`);
@@ -1420,6 +1515,13 @@ export function createApiRouter(): Router {
         sanitizedDiscography = sanitizeDiscographyList(body.discography);
         values.push(JSON.stringify(sanitizedDiscography));
         updates.push(`discography_json = $${values.length}`);
+      }
+      if ('previewTrack' in body) {
+        sanitizedPreviewTrack = sanitizePreviewTrack(body.previewTrack);
+        values.push(
+          sanitizedPreviewTrack ? JSON.stringify(sanitizedPreviewTrack) : '',
+        );
+        updates.push(`preview_track_json = $${values.length}`);
       }
 
       if (updates.length === 0) {
@@ -1446,9 +1548,134 @@ export function createApiRouter(): Router {
         ok: true,
         ...(sanitizedBandPhotos ? { bandPhotos: sanitizedBandPhotos } : {}),
         ...(sanitizedDiscography ? { discography: sanitizedDiscography } : {}),
+        ...(sanitizedPreviewTrack !== undefined
+          ? { previewTrack: sanitizedPreviewTrack }
+          : {}),
       });
     } catch {
       res.status(500).json({ error: 'Erro ao atualizar recomendação.' });
+    }
+  });
+
+  // ===========================================================================
+  // Prévias musicais (resolução Spotify -> iTunes/Deezer + busca + renovação Deezer)
+  // ===========================================================================
+  router.post(
+    '/admin/music-preview/resolve-spotify',
+    requireAdminAuth,
+    async (req, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+        const artistHint =
+          typeof body.artistHint === 'string' ? body.artistHint.trim() : '';
+
+        const result = await resolveSpotifyToPreview(rawUrl, artistHint);
+        res.setHeader('Cache-Control', 'no-store');
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+        res.json(result.data);
+      } catch {
+        res.status(500).json({
+          error: 'Não foi possível consultar a prévia para este link do Spotify.',
+        });
+      }
+    },
+  );
+
+  router.post(
+    '/admin/music-preview/resolve-soundcloud',
+    requireAdminAuth,
+    async (req, res) => {
+      try {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const rawUrl = typeof body.url === 'string' ? body.url.trim() : '';
+        const titleHint =
+          typeof body.titleHint === 'string'
+            ? body.titleHint.trim().slice(0, 140)
+            : '';
+        const artistHint =
+          typeof body.artistHint === 'string'
+            ? body.artistHint.trim().slice(0, 140)
+            : '';
+
+        const parsed = parseSoundCloudUrl(rawUrl);
+        res.setHeader('Cache-Control', 'no-store');
+        if (!parsed) {
+          res.status(400).json({
+            error:
+              'Cole um link válido do SoundCloud (ex.: https://soundcloud.com/artista/faixa).',
+          });
+          return;
+        }
+
+        const slug =
+          parsed.canonicalUrl
+            .split('/')
+            .filter(Boolean)
+            .pop()
+            ?.replace(/[-_]+/g, ' ') ?? '';
+
+        res.json({
+          track: {
+            provider: 'soundcloud' as const,
+            title: titleHint || slug || 'Faixa no SoundCloud',
+            artistName: artistHint,
+            embedUrl: parsed.embedUrl,
+            sourceUrl: parsed.canonicalUrl,
+          },
+        });
+      } catch {
+        res.status(500).json({
+          error: 'Não foi possível validar o link do SoundCloud.',
+        });
+      }
+    },
+  );
+
+  router.get(
+    '/admin/music-preview/search',
+    requireAdminAuth,
+    async (req, res) => {
+      try {
+        const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+        const artistHint =
+          typeof req.query.artist === 'string' ? req.query.artist.trim() : '';
+        res.setHeader('Cache-Control', 'no-store');
+        if (q.length < 2) {
+          res.status(400).json({
+            error: 'Digite pelo menos 2 caracteres para buscar uma música.',
+          });
+          return;
+        }
+        const items = await searchPreviewTracks(q, artistHint);
+        res.json({ items });
+      } catch {
+        res.status(500).json({
+          error: 'Erro ao buscar prévias musicais no catálogo.',
+        });
+      }
+    },
+  );
+
+  router.get('/music-preview/deezer/:trackId', async (req, res) => {
+    try {
+      const trackId = String(req.params.trackId ?? '').trim();
+      if (!/^\d{1,15}$/.test(trackId)) {
+        res.status(400).json({ error: 'ID de faixa inválido.' });
+        return;
+      }
+      const resolved = await resolveDeezerTrackAudio(trackId);
+      if (!resolved) {
+        res.status(404).json({ error: 'Prévia indisponível no momento.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json(resolved);
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar áudio da prévia.' });
     }
   });
 
@@ -1784,49 +2011,208 @@ export function createApiRouter(): Router {
   );
 
   // ===========================================================================
+  // Caderno de recados e assinaturas de visitantes (público + moderação admin)
+  // ===========================================================================
+  router.get('/guestbook', async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM guestbook_entries WHERE published = 1 ORDER BY created_at DESC LIMIT 100',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items: rows.map(mapGuestbookRow) });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar o caderno de recados.' });
+    }
+  });
+
+  router.post('/guestbook', async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      // Campo oculto antispam (honeypot): bots que preenchem são ignorados silenciosamente
+      if (typeof body.website === 'string' && body.website.trim().length > 0) {
+        res.status(201).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const rate = checkGuestbookRateLimit(req);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Você enviou vários recados seguidos. Aguarde alguns minutos para assinar novamente.',
+        });
+        return;
+      }
+
+      const parsed = validateGuestbookSubmission(body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const db = await getDb();
+      const id = generateId('gb');
+      const now = Date.now();
+      const d = parsed.data;
+      await db.execute(
+        `INSERT INTO guestbook_entries
+          (id, author, location, message, signature_strokes_json, variant, published, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          id,
+          d.author,
+          d.location,
+          d.message,
+          JSON.stringify(d.signatureStrokes),
+          d.variant,
+          0,
+          now,
+        ],
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        ok: true,
+        pendingApproval: true,
+        entry: {
+          id,
+          author: d.author,
+          location: d.location,
+          message: d.message,
+          signatureStrokes: d.signatureStrokes,
+          variant: d.variant,
+          published: false,
+          createdAt: now,
+        },
+      });
+    } catch {
+      res.status(500).json({ error: 'Não foi possível salvar seu recado agora.' });
+    }
+  });
+
+  router.get('/admin/guestbook', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const rows = await db.query(
+        'SELECT * FROM guestbook_entries ORDER BY published ASC, created_at DESC LIMIT 200',
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items: rows.map(mapGuestbookRow) });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Erro ao carregar os recados no painel.' });
+    }
+  });
+
+  router.patch('/guestbook/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof body.published !== 'boolean') {
+        res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
+        return;
+      }
+      const db = await getDb();
+      const result = await db.execute(
+        'UPDATE guestbook_entries SET published = $1 WHERE id = $2',
+        [body.published ? 1 : 0, id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Recado não encontrado.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao atualizar visibilidade do recado.' });
+    }
+  });
+
+  router.delete('/guestbook/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const db = await getDb();
+      const result = await db.execute(
+        'DELETE FROM guestbook_entries WHERE id = $1',
+        [id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Recado não encontrado.' });
+        return;
+      }
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Recado removido (${id})`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao excluir recado.' });
+    }
+  });
+
+  // ===========================================================================
   // Exportação JSON segura para backup administrativo (sem credenciais/sessões)
   // ===========================================================================
   router.get('/admin/export', requireAdminAuth, async (req, res) => {
     try {
       const db = await getDb();
-      const [artworkRows, photoRows, recRows, listeningRow] = await Promise.all([
-        db.query(
-          'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.query(
-          'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.query(
-          'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.queryOne<{ listenbrainz_username: string }>(
-          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
-          ['listening'],
-        ),
-      ]);
+      const [artworkRows, photoRows, recRows, guestbookRows, listeningRow] =
+        await Promise.all([
+          db.query(
+            'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.query(
+            'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.query(
+            'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.query(
+            'SELECT * FROM guestbook_entries ORDER BY created_at DESC',
+          ),
+          db.queryOne<{ listenbrainz_username: string }>(
+            'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+            ['listening'],
+          ),
+        ]);
 
       const artworks = artworkRows.map(mapArtworkRow);
       const photos = photoRows.map(mapPhotoRow);
       const recommendations = recRows.map(mapRecommendationRow);
+      const guestbook = guestbookRows.map(mapGuestbookRow);
 
       await recordSecurityEvent(
         'backup_exported',
         summarizeDeviceFromRequest(req),
-        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec.)`,
+        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec., ${guestbook.length} recados)`,
       );
 
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        schemaVersion: 1,
+        schemaVersion: 2,
         exportedAt: new Date().toISOString(),
         counts: {
           artworks: artworks.length,
           photos: photos.length,
           recommendations: recommendations.length,
+          guestbook: guestbook.length,
         },
         artworks,
         photos,
         recommendations,
+        guestbook,
         settings: {
           listening: {
             listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',

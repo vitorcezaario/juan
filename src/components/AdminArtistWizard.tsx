@@ -30,6 +30,7 @@ import {
   type DiscographyItem,
   type ExternalLinkItem,
   type MediaPhotoItem,
+  type PreviewTrack,
   type RecommendationRecord,
 } from '../lib/portfolioData';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
@@ -43,6 +44,7 @@ import {
   LinksListEditor,
   MediaPhotosEditor,
 } from './AdminMusicEditors';
+import { AdminPreviewTrackEditor } from './AdminPreviewTrackEditor';
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
 
@@ -77,6 +79,7 @@ export interface ArtistDraftState {
   bandLinks: ExternalLinkItem[];
   discography: DiscographyItem[];
   bandPhotos: MediaPhotoItem[];
+  previewTrack: PreviewTrack | null;
   variant: SketchVariant;
   published: boolean;
   sortOrder: number;
@@ -107,6 +110,7 @@ export function createEmptyArtistDraft(sortOrder: number): ArtistDraftState {
     bandLinks: [],
     discography: [],
     bandPhotos: [],
+    previewTrack: null,
     variant: 'a',
     published: true,
     sortOrder,
@@ -140,6 +144,7 @@ export function createArtistDraftFromRecord(
     bandLinks: item.bandLinks ?? [],
     discography: item.discography ?? [],
     bandPhotos: item.bandPhotos ?? [],
+    previewTrack: item.previewTrack ?? null,
     variant: item.variant,
     published: item.published,
     sortOrder: item.sortOrder,
@@ -166,6 +171,7 @@ export function isArtistDraftDirty(
         draft.bandLinks.length > 0 ||
         draft.discography.length > 0 ||
         draft.bandPhotos.length > 0 ||
+        Boolean(draft.previewTrack) ||
         draft.rating !== 5 ||
         draft.variant !== 'a' ||
         draft.published !== true,
@@ -191,7 +197,8 @@ export function isArtistDraftDirty(
     JSON.stringify(draft.bandLinks) !== JSON.stringify(baseline.bandLinks) ||
     JSON.stringify(draft.discography) !==
       JSON.stringify(baseline.discography) ||
-    JSON.stringify(draft.bandPhotos) !== JSON.stringify(baseline.bandPhotos)
+    JSON.stringify(draft.bandPhotos) !== JSON.stringify(baseline.bandPhotos) ||
+    JSON.stringify(draft.previewTrack) !== JSON.stringify(baseline.previewTrack)
   );
 }
 
@@ -580,6 +587,7 @@ export function AdminArtistWizard({
         bandLinks: draft.bandLinks,
         bandPhotos: draft.bandPhotos,
         discography: finalDiscography,
+        previewTrack: draft.previewTrack,
         width: finalWidth,
         height: finalHeight,
         variant: draft.variant,
@@ -869,6 +877,20 @@ export function AdminArtistWizard({
                       </label>
                     </div>
 
+                    <AdminPreviewTrackEditor
+                      value={draft.previewTrack}
+                      artistHint={draft.artist}
+                      spotifyUrlHint={draft.spotifyUrl}
+                      soundcloudUrlHint={draft.soundcloudUrl}
+                      discography={draft.discography}
+                      onChange={(next) =>
+                        onChangeDraft((prev) => ({
+                          ...prev,
+                          previewTrack: next,
+                        }))
+                      }
+                    />
+
                     <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                       <div className="flex items-center gap-1.5">
                         <span className="text-xs text-[var(--page-ink-soft)]">
@@ -1045,6 +1067,23 @@ export function AdminArtistWizard({
                       </label>
                     </div>
 
+                    <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--page-ink)]/20 bg-[var(--page-surface-inner)]/25 px-3 py-2 text-xs">
+                      <span className="text-[var(--page-ink-soft)]">
+                        {draft.previewTrack
+                          ? `Prévia configurada: ${draft.previewTrack.title}`
+                          : 'Prévia musical ao clicar no artista: nenhuma selecionada ainda'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => goToStep(0)}
+                        className="shrink-0 cursor-pointer text-[11px] font-medium text-[var(--page-ink)] underline underline-offset-2 hover:opacity-80"
+                      >
+                        {draft.previewTrack
+                          ? 'Alterar prévia na etapa 1'
+                          : 'Configurar na etapa 1'}
+                      </button>
+                    </div>
+
                     <LinksListEditor
                       title="Links extras da banda"
                       items={draft.bandLinks}
@@ -1106,6 +1145,12 @@ export function AdminArtistWizard({
                           `${linksCount} ${linksCount === 1 ? 'link' : 'links'}`,
                           `${draft.discography.length} ${draft.discography.length === 1 ? 'disco' : 'discos'}`,
                           `${draft.bandPhotos.length} ${draft.bandPhotos.length === 1 ? 'mídia' : 'mídias'}`,
+                          draft.previewTrack
+                            ? draft.previewTrack.provider === 'itunes' ||
+                              draft.previewTrack.provider === 'deezer'
+                              ? 'prévia 30s ativa'
+                              : `player ${draft.previewTrack.provider === 'spotify' ? 'Spotify' : 'SoundCloud'}`
+                            : 'sem prévia musical',
                           draft.published ? 'publicado' : 'rascunho oculto',
                         ]
                           .filter(Boolean)

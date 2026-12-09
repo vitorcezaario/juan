@@ -16,10 +16,16 @@ import {
 } from './SketchPrimitives';
 import { DrawnVinylDisc } from './DrawnVinylDisc';
 import { GalleryArtworkImage } from './GalleryArtworkImage';
+import { ArtistPreviewPlayer } from './ArtistPreviewPlayer';
 import type {
   RecommendationCategory,
   RecommendationRecord,
 } from '../lib/portfolioData';
+import {
+  getPreviewTrackKey,
+  stopPreviewAudio,
+  usePreviewAudioState,
+} from '../lib/previewAudio';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 
 export interface BandDossierSlot {
@@ -42,6 +48,7 @@ export interface BandDossierSlot {
   bandLinks?: RecommendationRecord['bandLinks'];
   bandPhotos?: RecommendationRecord['bandPhotos'];
   discography?: RecommendationRecord['discography'];
+  previewTrack?: RecommendationRecord['previewTrack'];
   rating?: number;
 }
 
@@ -53,6 +60,7 @@ interface BandDossierModalProps {
 export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   useBodyScrollLock(true);
   const prefersReducedMotion = useReducedMotion();
+  const audioState = usePreviewAudioState();
   const [zoomedPhoto, setZoomedPhoto] = useState<{
     src: string;
     caption?: string;
@@ -64,6 +72,20 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   const discography = band.discography ?? [];
   const bandPhotos = band.bandPhotos ?? [];
   const bandLinks = band.bandLinks ?? [];
+
+  const isPreviewSpinning = Boolean(
+    !prefersReducedMotion &&
+      band.previewTrack &&
+      audioState.activeKey === getPreviewTrackKey(band.previewTrack) &&
+      audioState.status === 'playing',
+  );
+
+  // Interrompe a prévia imediatamente quando a ficha for fechada/desmontada
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+    };
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -223,7 +245,13 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                     aria-hidden="true"
                     className="pointer-events-none absolute top-1/2 right-0 z-0 h-[86%] w-[86%] translate-x-[24%] -translate-y-1/2"
                   >
-                    <DrawnVinylDisc />
+                    <div
+                      className={`h-full w-full ${
+                        isPreviewSpinning ? 'animate-[spin_9s_linear_infinite]' : ''
+                      }`}
+                    >
+                      <DrawnVinylDisc />
+                    </div>
                   </div>
                   <div className="relative z-10 h-full w-full">
                     <SketchBox
@@ -331,6 +359,14 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   )}
                 </div>
               </div>
+
+              {/* Prévia musical (30s no player próprio ou fallback compacto Spotify/SoundCloud) */}
+              {band.previewTrack && (
+                <ArtistPreviewPlayer
+                  track={band.previewTrack}
+                  fallbackArtist={band.artist}
+                />
+              )}
 
               {/* Atalho rápido de rolagem quando há discos e mídias */}
               {hasBothSections && (

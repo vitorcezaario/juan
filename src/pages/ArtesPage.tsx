@@ -7,6 +7,7 @@ import {
   type SketchVariant,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
+import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
@@ -297,58 +298,60 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
             frameLayout.wrapperClass
           } ${hasMultiple ? 'sm:max-w-[calc(100%-10rem)]' : ''}`}
         >
-          <SketchBox
-            variant={activeSlot.variant}
-            doubleFrame
-            cornerTicks
-            photoCorners
-            crosshatchShadow
-            bleedHover
-            label={`Mural de artes, quadro ${safeIndex + 1} de ${total}`}
-            className={`w-full ${frameLayout.aspectClass}`}
-            contentClassName={`relative min-h-0 h-full w-full overflow-hidden ${
-              activeSlot.imageSrc ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'
-            }`}
-          >
-            <AnimatePresence mode="wait" initial={false} custom={direction}>
-              <motion.div
-                key={activeSlot.id}
-                custom={direction}
-                initial={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, x: direction * 24, rotate: direction * 0.6 }
-                }
-                animate={{ opacity: 1, x: 0, rotate: 0 }}
-                exit={
-                  prefersReducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, x: direction * -24, rotate: direction * -0.6 }
-                }
-                transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                className={`flex h-full w-full items-center justify-center ${
-                  activeSlot.imageSrc ? '' : 'bg-[var(--page-surface-inner)]/55'
-                }`}
-              >
-                {activeSlot.imageSrc ? (
-                  <GalleryArtworkImage
-                    src={activeSlot.imageSrc}
-                    alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
-                    width={activeDims?.width}
-                    height={activeDims?.height}
-                    priority
-                    sizes={frameLayout.sizes}
-                    onDimensionsLoaded={(dims) =>
-                      handleDimensionsLoaded(activeSlot.id, dims)
-                    }
-                    className="h-full w-full object-contain"
-                  />
-                ) : (
-                  <div className="h-full w-full" />
-                )}
-              </motion.div>
-            </AnimatePresence>
-          </SketchBox>
+          <TactilePaperTilt maxTilt={2} className="w-full">
+            <SketchBox
+              variant={activeSlot.variant}
+              doubleFrame
+              cornerTicks
+              photoCorners
+              crosshatchShadow
+              bleedHover
+              label={`Mural de artes, quadro ${safeIndex + 1} de ${total}`}
+              className={`w-full ${frameLayout.aspectClass}`}
+              contentClassName={`relative min-h-0 h-full w-full overflow-hidden ${
+                activeSlot.imageSrc ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'
+              }`}
+            >
+              <AnimatePresence mode="wait" initial={false} custom={direction}>
+                <motion.div
+                  key={activeSlot.id}
+                  custom={direction}
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, x: direction * 24, rotate: direction * 0.6 }
+                  }
+                  animate={{ opacity: 1, x: 0, rotate: 0 }}
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, x: direction * -24, rotate: direction * -0.6 }
+                  }
+                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                  className={`flex h-full w-full items-center justify-center ${
+                    activeSlot.imageSrc ? '' : 'bg-[var(--page-surface-inner)]/55'
+                  }`}
+                >
+                  {activeSlot.imageSrc ? (
+                    <GalleryArtworkImage
+                      src={activeSlot.imageSrc}
+                      alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
+                      width={activeDims?.width}
+                      height={activeDims?.height}
+                      priority
+                      sizes={frameLayout.sizes}
+                      onDimensionsLoaded={(dims) =>
+                        handleDimensionsLoaded(activeSlot.id, dims)
+                      }
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <div className="h-full w-full" />
+                  )}
+                </motion.div>
+              </AnimatePresence>
+            </SketchBox>
+          </TactilePaperTilt>
         </div>
 
         {hasMultiple && (

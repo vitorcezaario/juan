@@ -1,4 +1,11 @@
 import crypto from 'node:crypto';
+import {
+  isAllowedEmbedUrl,
+  isAllowedPreviewArtworkUrl,
+  isAllowedPreviewAudioUrl,
+  type MusicPreviewTrack,
+  type PreviewProvider,
+} from './musicPreview.ts';
 
 export const SERVER_LIMITS = {
   title: 120,
@@ -21,6 +28,14 @@ export const SERVER_LIMITS = {
   maxDiscography: 16,
   maxDimension: 20000,
   maxMediaDataUrlChars: 920_000,
+  guestbookAuthor: 48,
+  guestbookLocation: 48,
+  guestbookMessage: 280,
+  signatureWidth: 360,
+  signatureHeight: 110,
+  maxSignatureStrokes: 24,
+  maxSignaturePointsPerStroke: 120,
+  maxSignatureTotalPoints: 900,
 } as const;
 
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -200,6 +215,89 @@ export function sanitizeDiscographyList(raw: unknown): SanitizedDiscItem[] {
   return out;
 }
 
+export type SanitizedPreviewTrack = MusicPreviewTrack;
+
+const VALID_PREVIEW_PROVIDERS: readonly PreviewProvider[] = [
+  'itunes',
+  'deezer',
+  'spotify',
+  'soundcloud',
+];
+
+export function sanitizePreviewTrack(raw: unknown): SanitizedPreviewTrack | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const provider =
+    typeof rec.provider === 'string' &&
+    VALID_PREVIEW_PROVIDERS.includes(rec.provider as PreviewProvider)
+      ? (rec.provider as PreviewProvider)
+      : null;
+  if (!provider) return null;
+
+  const title = clampString(rec.title, 140);
+  const artistName = clampString(rec.artistName, 140);
+  const rawTrackId = clampString(rec.trackId, 60);
+  const trackId =
+    provider === 'itunes' || provider === 'deezer'
+      ? /^\d{1,15}$/.test(rawTrackId)
+        ? rawTrackId
+        : ''
+      : /^[A-Za-z0-9_-]{4,60}$/.test(rawTrackId)
+        ? rawTrackId
+        : '';
+
+  const rawAudio = clampString(rec.audioUrl, 600);
+  const audioUrl =
+    rawAudio && isAllowedPreviewAudioUrl(rawAudio) ? rawAudio : '';
+
+  const rawEmbed = clampString(rec.embedUrl, 800);
+  const embedUrl = rawEmbed && isAllowedEmbedUrl(rawEmbed) ? rawEmbed : '';
+
+  const rawArtwork = clampString(rec.artworkUrl, 600);
+  const artworkUrl =
+    rawArtwork && isAllowedPreviewArtworkUrl(rawArtwork) ? rawArtwork : '';
+
+  const sourceUrl = validateOptionalHttpsUrl(rec.sourceUrl) ?? '';
+
+  if (provider === 'itunes') {
+    if (!audioUrl) return null;
+    return {
+      provider: 'itunes',
+      ...(trackId ? { trackId } : {}),
+      title: title || 'Prévia musical',
+      artistName,
+      ...(artworkUrl ? { artworkUrl } : {}),
+      audioUrl,
+      ...(sourceUrl ? { sourceUrl } : {}),
+    };
+  }
+
+  if (provider === 'deezer') {
+    if (!trackId) return null;
+    return {
+      provider: 'deezer',
+      trackId,
+      title: title || 'Prévia musical',
+      artistName,
+      ...(artworkUrl ? { artworkUrl } : {}),
+      // Links assinados do Deezer expiram — o cliente resolve sob demanda pelo trackId
+      ...(sourceUrl ? { sourceUrl } : {}),
+    };
+  }
+
+  // Fallback Spotify ou SoundCloud
+  if (!embedUrl) return null;
+  return {
+    provider,
+    ...(trackId ? { trackId } : {}),
+    title: title || (provider === 'spotify' ? 'Player Spotify' : 'Player SoundCloud'),
+    artistName,
+    ...(artworkUrl ? { artworkUrl } : {}),
+    embedUrl,
+    ...(sourceUrl ? { sourceUrl } : {}),
+  };
+}
+
 function hasValidImageMagicBytes(mimeType: string, dataUrl: string): boolean {
   const commaIdx = dataUrl.indexOf(',');
   if (commaIdx < 0) return false;
@@ -306,4 +404,114 @@ export function safeJsonParseArray<T>(raw: unknown): T[] {
   } catch {
     return [];
   }
+}
+
+export type SignatureStroke = Array<[number, number]>;
+
+function stripUnsafeControlChars(text: string, allowNewlines = false): string {
+  if (allowNewlines) {
+    return text
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  }
+  return text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function sanitizeSignatureStrokes(raw: unknown): SignatureStroke[] {
+  if (!Array.isArray(raw)) return [];
+  const strokes: SignatureStroke[] = [];
+  let totalPoints = 0;
+
+  for (const rawStroke of raw) {
+    if (strokes.length >= SERVER_LIMITS.maxSignatureStrokes) break;
+    if (!Array.isArray(rawStroke) || rawStroke.length < 2) continue;
+
+    const points: SignatureStroke = [];
+    for (const rawPoint of rawStroke) {
+      if (points.length >= SERVER_LIMITS.maxSignaturePointsPerStroke) break;
+      if (totalPoints >= SERVER_LIMITS.maxSignatureTotalPoints) break;
+      if (!Array.isArray(rawPoint) || rawPoint.length < 2) continue;
+      const rx = Number(rawPoint[0]);
+      const ry = Number(rawPoint[1]);
+      if (!Number.isFinite(rx) || !Number.isFinite(ry)) continue;
+
+      const x =
+        Math.round(
+          Math.max(0, Math.min(SERVER_LIMITS.signatureWidth, rx)) * 10,
+        ) / 10;
+      const y =
+        Math.round(
+          Math.max(0, Math.min(SERVER_LIMITS.signatureHeight, ry)) * 10,
+        ) / 10;
+      points.push([x, y]);
+      totalPoints += 1;
+    }
+
+    if (points.length >= 2) {
+      strokes.push(points);
+    }
+    if (totalPoints >= SERVER_LIMITS.maxSignatureTotalPoints) break;
+  }
+
+  return strokes;
+}
+
+export interface SanitizedGuestbookSubmission {
+  author: string;
+  location: string;
+  message: string;
+  signatureStrokes: SignatureStroke[];
+  variant: 'a' | 'b' | 'c' | 'd';
+}
+
+export function validateGuestbookSubmission(
+  body: unknown,
+):
+  | { ok: true; data: SanitizedGuestbookSubmission }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: 'Dados do recado inválidos.' };
+  }
+  const rec = body as Record<string, unknown>;
+  const author = stripUnsafeControlChars(
+    typeof rec.author === 'string' ? rec.author : '',
+    false,
+  ).slice(0, SERVER_LIMITS.guestbookAuthor);
+
+  if (author.length < 1) {
+    return { ok: false, error: 'Informe seu nome ou apelido para assinar.' };
+  }
+
+  const location = stripUnsafeControlChars(
+    typeof rec.location === 'string' ? rec.location : '',
+    false,
+  ).slice(0, SERVER_LIMITS.guestbookLocation);
+
+  const message = stripUnsafeControlChars(
+    typeof rec.message === 'string' ? rec.message : '',
+    true,
+  ).slice(0, SERVER_LIMITS.guestbookMessage);
+
+  if (message.length < 2) {
+    return {
+      ok: false,
+      error: 'Escreva um recado curto antes de assinar o caderno.',
+    };
+  }
+
+  const signatureStrokes = sanitizeSignatureStrokes(rec.signatureStrokes);
+  const variant = sanitizeVariant(rec.variant);
+
+  return {
+    ok: true,
+    data: {
+      author,
+      location,
+      message,
+      signatureStrokes,
+      variant,
+    },
+  };
 }

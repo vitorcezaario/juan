@@ -7,6 +7,7 @@ import {
   SketchScribbleDot,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
+import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   getCachedPublishedPhotos,
@@ -192,50 +193,52 @@ export function FotosPage() {
             >
               <SketchTapeStrip className={tapeClass} />
 
-              <SketchBox
-                variant={photo.variant}
-                photoCorners
-                crosshatchShadow
-                bleedHover
-                className="w-full"
-                contentClassName="flex flex-col p-3.5 pb-3 sm:p-4 sm:pb-3.5"
-              >
-                <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
-                  <GalleryArtworkImage
-                    src={photo.imageUrl}
-                    alt={photo.alt || photo.caption || `Foto ${frameNumber}`}
-                    width={photo.width}
-                    height={photo.height}
-                    priority={index < 4}
-                    sizes={
-                      photos.length === 1
-                        ? '(max-width: 640px) 92vw, 560px'
-                        : '(max-width: 640px) 92vw, 460px'
-                    }
-                    className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
-                  />
-                </div>
+              <TactilePaperTilt maxTilt={3.5} className="w-full">
+                <SketchBox
+                  variant={photo.variant}
+                  photoCorners
+                  crosshatchShadow
+                  bleedHover
+                  className="w-full"
+                  contentClassName="flex flex-col p-3.5 pb-3 sm:p-4 sm:pb-3.5"
+                >
+                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
+                    <GalleryArtworkImage
+                      src={photo.imageUrl}
+                      alt={photo.alt || photo.caption || `Foto ${frameNumber}`}
+                      width={photo.width}
+                      height={photo.height}
+                      priority={index < 4}
+                      sizes={
+                        photos.length === 1
+                          ? '(max-width: 640px) 92vw, 560px'
+                          : '(max-width: 640px) 92vw, 460px'
+                      }
+                      className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
+                    />
+                  </div>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
-                  <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75">
-                    {frameNumber}
-                  </span>
-
-                  {photo.caption ? (
-                    <span className="font-sketch truncate text-[14px] text-[var(--page-ink)]">
-                      {photo.caption}
+                  <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
+                    <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75">
+                      {frameNumber}
                     </span>
-                  ) : (
-                    <div className="w-14 opacity-45">
-                      <SketchDivider
-                        orientation="horizontal"
-                        variant={photo.variant === 'd' ? 'c' : photo.variant}
-                        dashed
-                      />
-                    </div>
-                  )}
-                </div>
-              </SketchBox>
+
+                    {photo.caption ? (
+                      <span className="font-sketch truncate text-[14px] text-[var(--page-ink)]">
+                        {photo.caption}
+                      </span>
+                    ) : (
+                      <div className="w-14 opacity-45">
+                        <SketchDivider
+                          orientation="horizontal"
+                          variant={photo.variant === 'd' ? 'c' : photo.variant}
+                          dashed
+                        />
+                      </div>
+                    )}
+                  </div>
+                </SketchBox>
+              </TactilePaperTilt>
             </motion.button>
           );
         })}
