@@ -78,13 +78,12 @@ export function ListenBrainzNowPlaying() {
   useEffect(() => {
     if (!settingsReady) return;
     let active = true;
+    setIsLoading(true);
+    setData(null);
 
     const loadRecentTrack = async () => {
       try {
-        const endpoint = configuredUsername
-          ? `/api/listenbrainz/recent?user=${encodeURIComponent(configuredUsername)}`
-          : '/api/listenbrainz/recent';
-        const response = await fetch(endpoint, {
+        const response = await fetch('/api/listenbrainz/recent', {
           headers: { Accept: 'application/json' },
         });
         if (!active) return;
@@ -132,7 +131,11 @@ export function ListenBrainzNowPlaying() {
   }, [settingsReady, configuredUsername]);
 
   // Oculta completamente o cartão enquanto nenhum usuário do ListenBrainz estiver configurado
-  if (!settingsReady || (!isLoading && data?.configured === false)) {
+  if (
+    !settingsReady ||
+    (!configuredUsername && (isLoading || !data?.configured)) ||
+    (!isLoading && data?.configured === false)
+  ) {
     return null;
   }
 

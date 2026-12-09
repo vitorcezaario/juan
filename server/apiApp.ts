@@ -587,24 +587,54 @@ export function createApiRouter(): Router {
   });
 
   // ===========================================================================
-  // ListenBrainz (público)
+  // ListenBrainz (público usa perfil salvo no banco/env; ?user= exige admin)
   // ===========================================================================
   router.get('/listenbrainz/recent', async (req, res) => {
-    const rawUser = req.query.user;
-    const requestedUsername =
-      typeof rawUser === 'string'
-        ? rawUser
-        : Array.isArray(rawUser) && typeof rawUser[0] === 'string'
-          ? rawUser[0]
-          : undefined;
-    const result = await fetchLatestListenBrainzTrack(requestedUsername);
-    res.setHeader(
-      'Cache-Control',
-      result.status === 200 && result.body.configured
-        ? 'public, max-age=25, stale-while-revalidate=60'
-        : 'no-store',
-    );
-    res.status(result.status).json(result.body);
+    try {
+      const rawUser = req.query.user;
+      const queryUsername =
+        typeof rawUser === 'string'
+          ? rawUser.trim()
+          : Array.isArray(rawUser) && typeof rawUser[0] === 'string'
+            ? rawUser[0].trim()
+            : '';
+
+      let targetUsername: string | undefined;
+      let isAdminPreview = false;
+
+      if (queryUsername) {
+        const session = await verifySessionToken(extractBearerToken(req));
+        if (session) {
+          targetUsername = queryUsername;
+          isAdminPreview = true;
+        }
+      }
+
+      if (!isAdminPreview) {
+        const db = await getDb();
+        const row = await db.queryOne<{ listenbrainz_username: string }>(
+          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+          ['listening'],
+        );
+        targetUsername = row?.listenbrainz_username?.trim() || undefined;
+      }
+
+      const result = await fetchLatestListenBrainzTrack(targetUsername);
+      res.setHeader(
+        'Cache-Control',
+        !isAdminPreview && result.status === 200 && result.body.configured
+          ? 'public, max-age=25, stale-while-revalidate=60'
+          : 'no-store',
+      );
+      res.status(result.status).json(result.body);
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/listenbrainz/recent',
+        'Erro ao consultar faixa recente do ListenBrainz.',
+        error,
+      );
+    }
   });
 
   // ===========================================================================
@@ -961,12 +991,18 @@ export function createApiRouter(): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof body.published !== 'boolean') {
+        res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
+        return;
+      }
       const db = await getDb();
-      if (typeof body.published === 'boolean') {
-        await db.execute(
-          'UPDATE artworks SET published = $1, updated_at = $2 WHERE id = $3',
-          [body.published ? 1 : 0, Date.now(), id],
-        );
+      const result = await db.execute(
+        'UPDATE artworks SET published = $1, updated_at = $2 WHERE id = $3',
+        [body.published ? 1 : 0, Date.now(), id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Arte não encontrada.' });
+        return;
       }
       res.json({ ok: true });
     } catch {
@@ -1006,7 +1042,11 @@ export function createApiRouter(): Router {
         return;
       }
       const db = await getDb();
-      await db.execute('DELETE FROM artworks WHERE id = $1', [id]);
+      const result = await db.execute('DELETE FROM artworks WHERE id = $1', [id]);
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Arte não encontrada.' });
+        return;
+      }
       await recordSecurityEvent(
         'item_deleted',
         summarizeDeviceFromRequest(req),
@@ -1139,12 +1179,18 @@ export function createApiRouter(): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof body.published !== 'boolean') {
+        res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
+        return;
+      }
       const db = await getDb();
-      if (typeof body.published === 'boolean') {
-        await db.execute(
-          'UPDATE photos SET published = $1, updated_at = $2 WHERE id = $3',
-          [body.published ? 1 : 0, Date.now(), id],
-        );
+      const result = await db.execute(
+        'UPDATE photos SET published = $1, updated_at = $2 WHERE id = $3',
+        [body.published ? 1 : 0, Date.now(), id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Foto não encontrada.' });
+        return;
       }
       res.json({ ok: true });
     } catch {
@@ -1184,7 +1230,11 @@ export function createApiRouter(): Router {
         return;
       }
       const db = await getDb();
-      await db.execute('DELETE FROM photos WHERE id = $1', [id]);
+      const result = await db.execute('DELETE FROM photos WHERE id = $1', [id]);
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Foto não encontrada.' });
+        return;
+      }
       await recordSecurityEvent(
         'item_deleted',
         summarizeDeviceFromRequest(req),
@@ -1350,34 +1400,53 @@ export function createApiRouter(): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
-      const db = await getDb();
-      const now = Date.now();
+      const updates: string[] = [];
+      const values: Array<string | number> = [];
+      let sanitizedBandPhotos: ReturnType<typeof sanitizeMediaList> | undefined;
+      let sanitizedDiscography:
+        | ReturnType<typeof sanitizeDiscographyList>
+        | undefined;
 
       if (typeof body.published === 'boolean') {
-        await db.execute(
-          'UPDATE recommendations SET published = $1, updated_at = $2 WHERE id = $3',
-          [body.published ? 1 : 0, now, id],
-        );
+        values.push(body.published ? 1 : 0);
+        updates.push(`published = $${values.length}`);
       }
       if (Array.isArray(body.bandPhotos)) {
-        const sanitized = sanitizeMediaList(body.bandPhotos);
-        await db.execute(
-          'UPDATE recommendations SET band_photos_json = $1, updated_at = $2 WHERE id = $3',
-          [JSON.stringify(sanitized), now, id],
-        );
-        res.json({ ok: true, bandPhotos: sanitized });
-        return;
+        sanitizedBandPhotos = sanitizeMediaList(body.bandPhotos);
+        values.push(JSON.stringify(sanitizedBandPhotos));
+        updates.push(`band_photos_json = $${values.length}`);
       }
       if (Array.isArray(body.discography)) {
-        const sanitized = sanitizeDiscographyList(body.discography);
-        await db.execute(
-          'UPDATE recommendations SET discography_json = $1, updated_at = $2 WHERE id = $3',
-          [JSON.stringify(sanitized), now, id],
-        );
-        res.json({ ok: true, discography: sanitized });
+        sanitizedDiscography = sanitizeDiscographyList(body.discography);
+        values.push(JSON.stringify(sanitizedDiscography));
+        updates.push(`discography_json = $${values.length}`);
+      }
+
+      if (updates.length === 0) {
+        res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
         return;
       }
-      res.json({ ok: true });
+
+      values.push(Date.now());
+      updates.push(`updated_at = $${values.length}`);
+      values.push(id);
+      const idPlaceholder = `$${values.length}`;
+
+      const db = await getDb();
+      const result = await db.execute(
+        `UPDATE recommendations SET ${updates.join(', ')} WHERE id = ${idPlaceholder}`,
+        values,
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Recomendação não encontrada.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        ...(sanitizedBandPhotos ? { bandPhotos: sanitizedBandPhotos } : {}),
+        ...(sanitizedDiscography ? { discography: sanitizedDiscography } : {}),
+      });
     } catch {
       res.status(500).json({ error: 'Erro ao atualizar recomendação.' });
     }
@@ -1415,7 +1484,14 @@ export function createApiRouter(): Router {
         return;
       }
       const db = await getDb();
-      await db.execute('DELETE FROM recommendations WHERE id = $1', [id]);
+      const result = await db.execute(
+        'DELETE FROM recommendations WHERE id = $1',
+        [id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Recomendação não encontrada.' });
+        return;
+      }
       await recordSecurityEvent(
         'item_deleted',
         summarizeDeviceFromRequest(req),
@@ -1544,17 +1620,33 @@ export function createApiRouter(): Router {
     requireAdminAuth,
     async (req: AuthenticatedRequest, res) => {
       try {
+        const limit = await checkAuthRateLimit(req);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+          res.status(429).json({
+            error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+          });
+          return;
+        }
+
         const body = (req.body ?? {}) as Record<string, unknown>;
         const currentPassword =
           typeof body.currentPassword === 'string' ? body.currentPassword : '';
         const passwordOk = await verifyCurrentAdminPassword(currentPassword);
         if (!passwordOk) {
+          await recordAuthFailure(req);
+          await recordSecurityEvent(
+            'mfa_failed',
+            summarizeDeviceFromRequest(req),
+            'Senha incorreta ao tentar configurar 2FA',
+          );
           res.status(403).json({
             error: 'Senha atual incorreta. Confirme sua senha para configurar o 2FA.',
           });
           return;
         }
 
+        await clearAuthRateLimit(req);
         const status = await getMfaStatus();
         if (status.enabled) {
           res.status(409).json({
@@ -1583,13 +1675,29 @@ export function createApiRouter(): Router {
     requireAdminAuth,
     async (req: AuthenticatedRequest, res) => {
       try {
+        const limit = await checkAuthRateLimit(req);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+          res.status(429).json({
+            error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+          });
+          return;
+        }
+
         const body = (req.body ?? {}) as Record<string, unknown>;
         const code = typeof body.code === 'string' ? body.code.trim() : '';
         const result = await confirmMfaSetup(code);
         if (!result.ok) {
+          await recordAuthFailure(req);
+          await recordSecurityEvent(
+            'mfa_failed',
+            summarizeDeviceFromRequest(req),
+            'Código inválido ao confirmar ativação do 2FA',
+          );
           res.status(400).json({ error: result.error });
           return;
         }
+        await clearAuthRateLimit(req);
         await recordSecurityEvent(
           'mfa_enabled',
           summarizeDeviceFromRequest(req),
@@ -1616,6 +1724,15 @@ export function createApiRouter(): Router {
     requireAdminAuth,
     async (req: AuthenticatedRequest, res) => {
       try {
+        const limit = await checkAuthRateLimit(req);
+        if (!limit.allowed) {
+          res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+          res.status(429).json({
+            error: 'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+          });
+          return;
+        }
+
         const body = (req.body ?? {}) as Record<string, unknown>;
         const currentPassword =
           typeof body.currentPassword === 'string' ? body.currentPassword : '';
@@ -1623,6 +1740,12 @@ export function createApiRouter(): Router {
 
         const passwordOk = await verifyCurrentAdminPassword(currentPassword);
         if (!passwordOk) {
+          await recordAuthFailure(req);
+          await recordSecurityEvent(
+            'mfa_failed',
+            summarizeDeviceFromRequest(req),
+            'Senha incorreta ao tentar desativar 2FA',
+          );
           res.status(403).json({
             error: 'Senha atual incorreta.',
           });
@@ -1631,10 +1754,17 @@ export function createApiRouter(): Router {
 
         const result = await disableMfaWithCode(code);
         if (!result.ok) {
+          await recordAuthFailure(req);
+          await recordSecurityEvent(
+            'mfa_failed',
+            summarizeDeviceFromRequest(req),
+            'Código inválido ao tentar desativar 2FA',
+          );
           res.status(400).json({ error: result.error });
           return;
         }
 
+        await clearAuthRateLimit(req);
         await recordSecurityEvent(
           'mfa_disabled',
           summarizeDeviceFromRequest(req),

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { resolveDatabaseUrl } from './db.ts';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -14,18 +15,13 @@ function resolveEncryptionSeed(): string {
 
   // Fallback determinístico estável baseado na identidade do banco (não depende de ADMIN_PASSCODE,
   // portanto trocar a senha do admin nunca invalida o segredo 2FA já configurado).
-  const rawDbUrl =
-    process.env.DATABASE_URL ||
-    process.env.POSTGRES_URL ||
-    process.env.NEON_DATABASE_URL ||
-    '';
-  if (rawDbUrl.trim()) {
+  const cleanedDbUrl = resolveDatabaseUrl();
+  if (cleanedDbUrl) {
     try {
-      const cleaned = rawDbUrl.trim().replace(/^psql\s+['"]?|['"]$/g, '');
-      const parsed = new URL(cleaned);
+      const parsed = new URL(cleanedDbUrl);
       return `db:${parsed.hostname}:${parsed.pathname}:${parsed.username}`;
     } catch {
-      return `db-raw:${crypto.createHash('sha256').update(rawDbUrl).digest('hex')}`;
+      return `db-raw:${crypto.createHash('sha256').update(cleanedDbUrl).digest('hex')}`;
     }
   }
 

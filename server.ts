@@ -49,6 +49,17 @@ async function startServer() {
     const indexHtmlPath = path.join(distDir, 'index.html');
 
     app.use(
+      '/assets/art',
+      express.static(path.join(distDir, 'assets', 'art'), {
+        setHeaders(res) {
+          res.setHeader(
+            'Cache-Control',
+            'public, max-age=3600, stale-while-revalidate=86400',
+          );
+        },
+      }),
+    );
+    app.use(
       '/assets',
       express.static(path.join(distDir, 'assets'), {
         maxAge: '1y',

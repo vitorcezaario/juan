@@ -131,8 +131,11 @@ export interface SanitizedMediaPhoto {
   caption: string;
 }
 
+export type DiscographyReleaseType = 'album' | 'single';
+
 export interface SanitizedDiscItem {
   title: string;
+  releaseType: DiscographyReleaseType;
   year: string;
   coverUrl: string;
   storagePath: string;
@@ -183,8 +186,11 @@ export function sanitizeDiscographyList(raw: unknown): SanitizedDiscItem[] {
     if (!title) continue;
     const coverUrl = rec.coverUrl ? (validateImageUrl(rec.coverUrl) ?? '') : '';
     const listenUrl = validateOptionalHttpsUrl(rec.listenUrl) ?? '';
+    const releaseType: DiscographyReleaseType =
+      rec.releaseType === 'single' ? 'single' : 'album';
     out.push({
       title,
+      releaseType,
       year: clampString(rec.year, SERVER_LIMITS.year),
       coverUrl,
       storagePath: clampString(rec.storagePath, SERVER_LIMITS.storagePath),

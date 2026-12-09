@@ -110,6 +110,7 @@ function AppShell() {
       if (route === currentRoute) return;
       window.history.pushState(null, '', route);
       setCurrentRoute(route);
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     },
     [currentRoute],
   );
@@ -217,7 +218,7 @@ function AppShell() {
         <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
 
         {!isAdminRoute && (
-          <header className="relative z-10 w-full max-w-[900px]">
+          <header className="relative z-10 w-full max-w-[900px] pt-11 sm:pt-0">
             <SiteNav
               currentRoute={currentRoute}
               onNavigate={handleNavigate}

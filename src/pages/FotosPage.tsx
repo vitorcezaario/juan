@@ -13,6 +13,7 @@ import {
   subscribePublishedPhotos,
   type PhotoRecord,
 } from '../lib/portfolioData';
+import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 
 const TILT_PATTERN = [
   '-rotate-[0.9deg] hover:rotate-0',
@@ -55,6 +56,8 @@ export function FotosPage() {
     selectedIndex !== null && selectedIndex < total ? selectedIndex : null;
   const activePhoto =
     safeSelectedIndex !== null ? photos[safeSelectedIndex] : null;
+
+  useBodyScrollLock(Boolean(activePhoto && safeSelectedIndex !== null));
 
   const prevIndex =
     safeSelectedIndex !== null && total > 0

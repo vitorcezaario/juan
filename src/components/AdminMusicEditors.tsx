@@ -6,7 +6,7 @@ import {
   type MutableRefObject,
 } from 'react';
 import { Check, Plus, Trash2, Upload } from 'lucide-react';
-import { useResolvedMediaUrl } from '../lib/mediaStore';
+import { deleteMediaAsset, useResolvedMediaUrl } from '../lib/mediaStore';
 import {
   FIELD_LIMITS,
   normalizeHttpsUrl,
@@ -14,6 +14,7 @@ import {
   validateImageFile,
   validateOptionalHttpsUrl,
   type DiscographyItem,
+  type DiscographyReleaseType,
   type ExternalLinkItem,
   type MediaPhotoItem,
 } from '../lib/portfolioData';
@@ -167,6 +168,7 @@ export function MediaPhotosEditor({
   published,
   syncHint,
   onUploadingChange,
+  onAssetUploaded,
   onChange,
 }: {
   title: string;
@@ -175,6 +177,7 @@ export function MediaPhotosEditor({
   published: boolean;
   syncHint?: string | null;
   onUploadingChange?: (uploading: boolean) => void;
+  onAssetUploaded?: (storagePath: string) => void;
   onChange: (next: MediaPhotoItem[], removedStoragePath?: string) => void;
 }) {
   const inputId = useId();
@@ -186,13 +189,15 @@ export function MediaPhotosEditor({
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
 
   const handleFilesUpload = async (fileList: FileList | File[]) => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
     setError(null);
-    const remainingSlots = maxItems - items.length;
+    const remainingSlots = maxItems - itemsRef.current.length;
     if (remainingSlots <= 0) {
       setError(`Limite de ${maxItems} mídias atingido.`);
       return;
@@ -201,7 +206,7 @@ export function MediaPhotosEditor({
     const batch = files.slice(0, remainingSlots);
     const skippedForLimit = files.length - batch.length;
     const baseCaption = caption.trim().slice(0, FIELD_LIMITS.caption);
-    let workingItems = [...items];
+    const uploadedItems: MediaPhotoItem[] = [];
     const errors: string[] = [];
     onUploadingChange?.(true);
 
@@ -218,14 +223,14 @@ export function MediaPhotosEditor({
 
         try {
           const uploaded = await uploadPortfolioImage(file, published);
-          workingItems = [
-            ...workingItems,
-            {
-              imageUrl: uploaded.url,
-              storagePath: uploaded.storagePath,
-              caption: batch.length === 1 ? baseCaption : '',
-            },
-          ];
+          if (uploaded.storagePath) {
+            onAssetUploaded?.(uploaded.storagePath);
+          }
+          uploadedItems.push({
+            imageUrl: uploaded.url,
+            storagePath: uploaded.storagePath,
+            caption: batch.length === 1 ? baseCaption : '',
+          });
         } catch (err) {
           errors.push(
             `${file.name}: ${err instanceof Error ? err.message : 'Erro ao enviar imagem.'}`,
@@ -233,8 +238,8 @@ export function MediaPhotosEditor({
         }
       }
 
-      if (workingItems.length > items.length) {
-        onChange(workingItems);
+      if (uploadedItems.length > 0) {
+        onChange([...itemsRef.current, ...uploadedItems].slice(0, maxItems));
       }
 
       if (batch.length === 1 && errors.length === 0) {
@@ -296,7 +301,9 @@ export function MediaPhotosEditor({
               )}
               <button
                 type="button"
+                disabled={uploading}
                 onClick={() => {
+                  if (uploading) return;
                   const removed = items[idx];
                   onChange(
                     items.filter((_, i) => i !== idx),
@@ -304,7 +311,7 @@ export function MediaPhotosEditor({
                   );
                 }}
                 aria-label="Remover foto"
-                className="absolute top-1.5 right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center bg-[var(--page-surface)]/90 text-[var(--page-ink)] hover:text-[var(--page-accent)]"
+                className="absolute top-1.5 right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center bg-[var(--page-surface)]/90 text-[var(--page-ink)] hover:text-[var(--page-accent)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -390,6 +397,7 @@ export function DiscographyEditor({
   syncHint,
   pendingFlushRef,
   onUploadingChange,
+  onAssetUploaded,
   onChange,
 }: {
   items: DiscographyItem[];
@@ -397,9 +405,12 @@ export function DiscographyEditor({
   syncHint?: string | null;
   pendingFlushRef?: MutableRefObject<(() => DiscographyItem | null) | null>;
   onUploadingChange?: (uploading: boolean) => void;
+  onAssetUploaded?: (storagePath: string) => void;
   onChange: (next: DiscographyItem[], removedStoragePath?: string) => void;
 }) {
   const [title, setTitle] = useState('');
+  const [releaseType, setReleaseType] =
+    useState<DiscographyReleaseType>('album');
   const [year, setYear] = useState('');
   const [listenUrl, setListenUrl] = useState('');
   const [coverUrl, setCoverUrl] = useState('');
@@ -418,12 +429,14 @@ export function DiscographyEditor({
         : null;
       const flushed: DiscographyItem = {
         title: cleanTitle || 'Lançamento',
+        releaseType,
         year: year.trim().slice(0, FIELD_LIMITS.year),
         coverUrl: coverUrl.trim(),
         storagePath,
         listenUrl: listenErr ? '' : normalizedListen,
       };
       setTitle('');
+      setReleaseType('album');
       setYear('');
       setListenUrl('');
       setCoverUrl('');
@@ -443,7 +456,17 @@ export function DiscographyEditor({
     setUploading(true);
     onUploadingChange?.(true);
     try {
+      const previousPendingPath = storagePath;
       const uploaded = await uploadPortfolioImage(file, published);
+      if (
+        previousPendingPath &&
+        previousPendingPath !== uploaded.storagePath
+      ) {
+        void deleteMediaAsset(previousPendingPath);
+      }
+      if (uploaded.storagePath) {
+        onAssetUploaded?.(uploaded.storagePath);
+      }
       setCoverUrl(uploaded.url);
       setStoragePath(uploaded.storagePath);
       if (!title.trim()) {
@@ -468,6 +491,7 @@ export function DiscographyEditor({
   };
 
   const handleAdd = () => {
+    if (uploading) return;
     setError(null);
     const cleanTitle = title.trim().slice(0, FIELD_LIMITS.album);
     if (!cleanTitle) {
@@ -494,6 +518,7 @@ export function DiscographyEditor({
       ...items,
       {
         title: cleanTitle,
+        releaseType,
         year: year.trim().slice(0, FIELD_LIMITS.year),
         coverUrl: coverUrl.trim(),
         storagePath,
@@ -501,17 +526,28 @@ export function DiscographyEditor({
       },
     ]);
     setTitle('');
+    setReleaseType('album');
     setYear('');
     setListenUrl('');
     setCoverUrl('');
     setStoragePath('');
   };
 
+  const handleToggleItemReleaseType = (index: number) => {
+    const next = items.map((item, i) => {
+      if (i !== index) return item;
+      const nextType: DiscographyReleaseType =
+        item.releaseType === 'single' ? 'album' : 'single';
+      return { ...item, releaseType: nextType };
+    });
+    onChange(next);
+  };
+
   return (
     <div className="flex flex-col gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface-inner)]/25 p-3">
       <div className="flex items-center justify-between text-xs text-[var(--page-ink-soft)]">
         <span className="font-medium text-[var(--page-ink)]">
-          Capas dos álbuns e músicas
+          Capas dos álbuns e singles
         </span>
         <span className="tabular-nums">
           {items.length}/{FIELD_LIMITS.maxDiscography}
@@ -520,42 +556,57 @@ export function DiscographyEditor({
 
       {items.length > 0 && (
         <div className="flex flex-col gap-1.5">
-          {items.map((disc, idx) => (
-            <div
-              key={`${disc.title}-${idx}`}
-              className="flex items-center gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface)] p-1.5 text-xs"
-            >
-              <div className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
-                {disc.coverUrl ? (
-                  <MiniMediaPreview src={disc.coverUrl} alt={disc.title} />
-                ) : null}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-[var(--page-ink)]">
-                  {disc.title}
-                </p>
-                <p className="truncate text-[11px] text-[var(--page-ink-soft)]">
-                  {[disc.year, disc.listenUrl ? 'com link' : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const removed = items[idx];
-                  onChange(
-                    items.filter((_, i) => i !== idx),
-                    removed?.storagePath || removed?.coverUrl,
-                  );
-                }}
-                aria-label="Remover álbum ou música"
-                className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
+          {items.map((disc, idx) => {
+            const isSingle = disc.releaseType === 'single';
+            return (
+              <div
+                key={`${disc.title}-${idx}`}
+                className="flex items-center gap-2.5 border border-[var(--page-ink)]/20 bg-[var(--page-surface)] p-1.5 text-xs"
               >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </div>
-          ))}
+                <div className="h-10 w-10 shrink-0 overflow-hidden bg-[var(--page-surface-inner)]/60">
+                  {disc.coverUrl ? (
+                    <MiniMediaPreview src={disc.coverUrl} alt={disc.title} />
+                  ) : null}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-[var(--page-ink)]">
+                    {disc.title}
+                  </p>
+                  <p className="truncate text-[11px] text-[var(--page-ink-soft)]">
+                    {[
+                      isSingle ? 'Single' : 'Álbum',
+                      disc.year,
+                      disc.listenUrl ? 'com link' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleItemReleaseType(idx)}
+                  title="Alternar entre Álbum e Single"
+                  className="shrink-0 cursor-pointer border border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]/50 px-2 py-1 text-[11px] text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]"
+                >
+                  {isSingle ? 'Single' : 'Álbum'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const removed = items[idx];
+                    onChange(
+                      items.filter((_, i) => i !== idx),
+                      removed?.storagePath || removed?.coverUrl,
+                    );
+                  }}
+                  aria-label="Remover álbum ou single"
+                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -567,7 +618,11 @@ export function DiscographyEditor({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={FIELD_LIMITS.album}
-              placeholder="Nome do álbum ou música"
+              placeholder={
+                releaseType === 'single'
+                  ? 'Nome do single'
+                  : 'Nome do álbum'
+              }
               className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
             />
             <input
@@ -576,8 +631,42 @@ export function DiscographyEditor({
               onChange={(e) => setYear(e.target.value)}
               maxLength={FIELD_LIMITS.year}
               placeholder="Ano"
-              className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+              className="min-h-[34px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
             />
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Tipo de lançamento"
+            className="flex items-center gap-2"
+          >
+            <span className="text-[11px] text-[var(--page-ink-soft)]">
+              Tipo:
+            </span>
+            {(
+              [
+                { value: 'album', label: 'Álbum' },
+                { value: 'single', label: 'Single' },
+              ] as const
+            ).map((opt) => {
+              const selected = releaseType === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setReleaseType(opt.value)}
+                  className={`min-h-[30px] cursor-pointer border px-2.5 py-0.5 text-xs transition-colors ${
+                    selected
+                      ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                      : 'border-[var(--page-ink)]/30 bg-[var(--page-surface)] text-[var(--page-ink-soft)] hover:border-[var(--page-ink)] hover:text-[var(--page-ink)]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
           <input
@@ -624,8 +713,9 @@ export function DiscographyEditor({
             </button>
             <button
               type="button"
+              disabled={uploading}
               onClick={handleAdd}
-              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--page-ink)] bg-[var(--page-ink)] px-3 py-1 text-xs text-[var(--page-bg)] hover:opacity-90"
+              className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--page-ink)] bg-[var(--page-ink)] px-3 py-1 text-xs text-[var(--page-bg)] hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Adicionar</span>

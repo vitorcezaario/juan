@@ -52,8 +52,11 @@ export interface MediaPhotoItem {
   caption?: string;
 }
 
+export type DiscographyReleaseType = 'album' | 'single';
+
 export interface DiscographyItem {
   title: string;
+  releaseType?: DiscographyReleaseType;
   year?: string;
   coverUrl?: string;
   storagePath?: string;
@@ -358,6 +361,7 @@ function sanitizeDiscographyList(
         : '';
     cleaned.push({
       title,
+      releaseType: item.releaseType === 'single' ? 'single' : 'album',
       year: clampString(item.year, FIELD_LIMITS.year),
       coverUrl,
       storagePath: clampString(item.storagePath, FIELD_LIMITS.storagePath),
@@ -503,12 +507,20 @@ function invalidatePublicTopicCache(
   notifyTopicChanged(topic);
 }
 
+export function hasCachedPublishedArtworks(): boolean {
+  return publicCache.artworks !== null;
+}
+
 export function getCachedPublishedArtworks(): ArtworkRecord[] {
   return publicCache.artworks ?? [];
 }
 
 export function getCachedPublishedPhotos(): PhotoRecord[] {
   return publicCache.photos ?? [];
+}
+
+export function hasCachedPublishedRecommendations(): boolean {
+  return publicCache.recommendations !== null;
 }
 
 export function getCachedPublishedRecommendations(): RecommendationRecord[] {

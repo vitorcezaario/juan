@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ExternalLink, Music2 } from 'lucide-react';
+import { ApiError, apiFetch } from '../lib/apiClient';
 import {
   normalizeListenBrainzUsername,
   saveListeningSettings,
@@ -33,16 +34,27 @@ export function ListeningSettingsPanel() {
     try {
       const normalized = normalizeListenBrainzUsername(inputValue);
       if (normalized) {
-        // Verifica rapidamente se o usuário existe no ListenBrainz antes de salvar
-        const checkRes = await fetch(
-          `/api/listenbrainz/recent?user=${encodeURIComponent(normalized)}`,
-          { headers: { Accept: 'application/json' } },
-        );
-        if (checkRes.status === 404) {
-          setErrorMsg(
-            `Usuário "${normalized}" não encontrado no ListenBrainz. Confira o nome exato do perfil.`,
+        // Verifica rapidamente se o usuário existe no ListenBrainz antes de salvar (requisição autenticada de admin)
+        try {
+          await apiFetch(
+            `/api/listenbrainz/recent?user=${encodeURIComponent(normalized)}`,
+            {
+              requireAuth: true,
+              headers: { Accept: 'application/json' },
+            },
           );
-          return;
+        } catch (checkErr) {
+          if (checkErr instanceof ApiError && checkErr.status === 404) {
+            setErrorMsg(
+              `Usuário "${normalized}" não encontrado no ListenBrainz. Confira o nome exato do perfil.`,
+            );
+            return;
+          }
+          if (checkErr instanceof ApiError && checkErr.status === 400) {
+            setErrorMsg(checkErr.message);
+            return;
+          }
+          // Se o ListenBrainz estiver temporariamente fora (502/rede), permite salvar mesmo assim
         }
       }
 
@@ -135,17 +147,28 @@ export function ListeningSettingsPanel() {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => {
-                  setInputValue('');
-                  void saveListeningSettings('').then(() => {
+                onClick={async () => {
+                  setErrorMsg(null);
+                  setFeedback(null);
+                  setSaving(true);
+                  try {
+                    await saveListeningSettings('');
                     setSavedUsername('');
+                    setInputValue('');
                     setFeedback('Cartão "ouvindo agora" ocultado do site.');
-                    setErrorMsg(null);
-                  });
+                  } catch (error) {
+                    setErrorMsg(
+                      error instanceof Error
+                        ? error.message
+                        : 'Não foi possível desativar o "ouvindo agora".',
+                    );
+                  } finally {
+                    setSaving(false);
+                  }
                 }}
-                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center border border-[var(--page-ink)]/35 px-3 py-1 text-xs text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:opacity-60"
+                className="inline-flex min-h-[40px] cursor-pointer items-center justify-center border border-[var(--page-ink)]/35 px-3 py-1 text-xs text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-wait disabled:opacity-60"
               >
-                Desativar
+                {saving ? 'desativando...' : 'Desativar'}
               </button>
             )}
           </div>

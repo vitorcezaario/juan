@@ -16,15 +16,13 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useResolvedMediaUrl } from '../lib/mediaStore';
+import { deleteMediaAsset, useResolvedMediaUrl } from '../lib/mediaStore';
 import {
   collectRecommendationStoragePaths,
   createRecommendation,
   extractImageDimensionsFromFile,
   FIELD_LIMITS,
   normalizeInstagramUrl,
-  syncRecommendationBandPhotos,
-  syncRecommendationDiscography,
   updateRecommendation,
   uploadPortfolioImage,
   validateImageFile,
@@ -34,6 +32,7 @@ import {
   type MediaPhotoItem,
   type RecommendationRecord,
 } from '../lib/portfolioData';
+import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import {
   SketchBox,
   SketchDivider,
@@ -50,7 +49,7 @@ const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
 export const ARTIST_WIZARD_STEPS = [
   { id: 'identity', shortLabel: 'Capa e dados', title: 'identidade e capa' },
   { id: 'about', shortLabel: 'Sobre e links', title: 'sobre e links' },
-  { id: 'discography', shortLabel: 'Discos', title: 'álbuns e músicas' },
+  { id: 'discography', shortLabel: 'Discos', title: 'álbuns e singles' },
   { id: 'media', shortLabel: 'Mídias', title: 'fotos, shows e publicar' },
 ] as const;
 
@@ -58,6 +57,7 @@ export interface ArtistDraftState {
   editingId: string | null;
   editingStoragePath: string;
   editingPrevStoragePaths: string[];
+  stagedMediaPaths: string[];
   step: number;
   selectedFile: File | null;
   filePreviewUrl: string | null;
@@ -87,6 +87,7 @@ export function createEmptyArtistDraft(sortOrder: number): ArtistDraftState {
     editingId: null,
     editingStoragePath: '',
     editingPrevStoragePaths: [],
+    stagedMediaPaths: [],
     step: 0,
     selectedFile: null,
     filePreviewUrl: null,
@@ -119,6 +120,7 @@ export function createArtistDraftFromRecord(
     editingId: item.id,
     editingStoragePath: item.storagePath ?? '',
     editingPrevStoragePaths: collectRecommendationStoragePaths(item),
+    stagedMediaPaths: [],
     step: 0,
     selectedFile: null,
     filePreviewUrl: null,
@@ -256,6 +258,7 @@ export function AdminArtistWizard({
   onDiscardAndClose,
   onSaved,
 }: AdminArtistWizardProps) {
+  useBodyScrollLock(true);
   const prefersReducedMotion = useReducedMotion();
   const coverInputId = useId();
   const [isDragging, setIsDragging] = useState(false);
@@ -302,14 +305,22 @@ export function AdminArtistWizard({
   }, [draft.discography, onChangeDraft]);
 
   const requestClose = useCallback(() => {
-    if (submitting) return;
-    flushPendingDiscIfAny();
-    if (isDirty) {
+    if (submitting || subUploading) return;
+    const beforeLen = draft.discography.length;
+    const afterDiscs = flushPendingDiscIfAny();
+    if (isDirty || afterDiscs.length > beforeLen) {
       setShowExitPrompt(true);
     } else {
       onDiscardAndClose();
     }
-  }, [flushPendingDiscIfAny, isDirty, onDiscardAndClose, submitting]);
+  }, [
+    draft.discography.length,
+    flushPendingDiscIfAny,
+    isDirty,
+    onDiscardAndClose,
+    subUploading,
+    submitting,
+  ]);
 
   // ESC abre o aviso de descartar/manter (ou fecha direto se nada foi alterado)
   useEffect(() => {
@@ -362,104 +373,89 @@ export function AdminArtistWizard({
     [handlePickFile],
   );
 
+  const registerStagedMedia = useCallback(
+    (storagePath: string) => {
+      if (!storagePath) return;
+      onChangeDraft((prev) =>
+        prev.stagedMediaPaths.includes(storagePath)
+          ? prev
+          : {
+              ...prev,
+              stagedMediaPaths: [...prev.stagedMediaPaths, storagePath],
+            },
+      );
+    },
+    [onChangeDraft],
+  );
+
   const handleDiscographyChange = useCallback(
     (nextDiscs: DiscographyItem[], removedStoragePath?: string) => {
-      onChangeDraft((prev) => ({ ...prev, discography: nextDiscs }));
-      if (draft.editingId) {
-        setDiscSyncHint('Salvando discografia no artista...');
-        void syncRecommendationDiscography(
-          draft.editingId,
-          nextDiscs,
-          draft.published,
-          removedStoragePath ? [removedStoragePath] : [],
-        )
-          .then((saved) => {
-            onChangeDraft((prev) => {
-              const set = new Set(
-                prev.editingPrevStoragePaths.filter(
-                  (p) => p && p !== removedStoragePath,
-                ),
-              );
-              for (const disc of saved) {
-                if (disc.storagePath) set.add(disc.storagePath);
-              }
-              return {
-                ...prev,
-                discography: saved,
-                editingPrevStoragePaths: Array.from(set),
-              };
-            });
-            setDiscSyncHint(
-              `${saved.length} ${saved.length === 1 ? 'disco salvo' : 'discos salvos'}`,
-            );
-          })
-          .catch((err) => {
-            setDiscSyncHint(null);
-            setFormError(
-              err instanceof Error
-                ? err.message
-                : 'Erro ao salvar discografia.',
-            );
-          });
-      } else if (nextDiscs.length > 0) {
+      const shouldDeleteStaged = Boolean(
+        removedStoragePath &&
+          draft.stagedMediaPaths.includes(removedStoragePath) &&
+          !draft.editingPrevStoragePaths.includes(removedStoragePath),
+      );
+      if (shouldDeleteStaged && removedStoragePath) {
+        void deleteMediaAsset(removedStoragePath);
+      }
+
+      onChangeDraft((prev) => ({
+        ...prev,
+        discography: nextDiscs,
+        stagedMediaPaths: shouldDeleteStaged
+          ? prev.stagedMediaPaths.filter((p) => p !== removedStoragePath)
+          : prev.stagedMediaPaths,
+      }));
+
+      if (nextDiscs.length > 0) {
         setDiscSyncHint(
-          `${nextDiscs.length} ${nextDiscs.length === 1 ? 'disco pronto' : 'discos prontos'} para publicar`,
+          `${nextDiscs.length} ${nextDiscs.length === 1 ? 'disco pronto' : 'discos prontos'} para ${draft.editingId ? 'salvar' : 'publicar'}`,
         );
       } else {
         setDiscSyncHint(null);
       }
     },
-    [draft.editingId, draft.published, onChangeDraft],
+    [
+      draft.editingId,
+      draft.editingPrevStoragePaths,
+      draft.stagedMediaPaths,
+      onChangeDraft,
+    ],
   );
 
   const handleBandPhotosChange = useCallback(
     (nextPhotos: MediaPhotoItem[], removedStoragePath?: string) => {
-      onChangeDraft((prev) => ({ ...prev, bandPhotos: nextPhotos }));
-      if (draft.editingId) {
-        setMediaSyncHint('Salvando mídias no artista...');
-        void syncRecommendationBandPhotos(
-          draft.editingId,
-          nextPhotos,
-          draft.published,
-          removedStoragePath ? [removedStoragePath] : [],
-        )
-          .then((saved) => {
-            onChangeDraft((prev) => {
-              const set = new Set(
-                prev.editingPrevStoragePaths.filter(
-                  (p) => p && p !== removedStoragePath,
-                ),
-              );
-              for (const photo of saved) {
-                if (photo.storagePath) set.add(photo.storagePath);
-              }
-              return {
-                ...prev,
-                bandPhotos: saved,
-                editingPrevStoragePaths: Array.from(set),
-              };
-            });
-            setMediaSyncHint(
-              `${saved.length} ${saved.length === 1 ? 'mídia salva' : 'mídias salvas'}`,
-            );
-          })
-          .catch((err) => {
-            setMediaSyncHint(null);
-            setFormError(
-              err instanceof Error
-                ? err.message
-                : 'Erro ao salvar mídias da banda.',
-            );
-          });
-      } else if (nextPhotos.length > 0) {
+      const shouldDeleteStaged = Boolean(
+        removedStoragePath &&
+          draft.stagedMediaPaths.includes(removedStoragePath) &&
+          !draft.editingPrevStoragePaths.includes(removedStoragePath),
+      );
+      if (shouldDeleteStaged && removedStoragePath) {
+        void deleteMediaAsset(removedStoragePath);
+      }
+
+      onChangeDraft((prev) => ({
+        ...prev,
+        bandPhotos: nextPhotos,
+        stagedMediaPaths: shouldDeleteStaged
+          ? prev.stagedMediaPaths.filter((p) => p !== removedStoragePath)
+          : prev.stagedMediaPaths,
+      }));
+
+      if (nextPhotos.length > 0) {
         setMediaSyncHint(
-          `${nextPhotos.length} ${nextPhotos.length === 1 ? 'mídia pronta' : 'mídias prontas'} para publicar`,
+          `${nextPhotos.length} ${nextPhotos.length === 1 ? 'mídia pronta' : 'mídias prontas'} para ${draft.editingId ? 'salvar' : 'publicar'}`,
         );
       } else {
         setMediaSyncHint(null);
       }
     },
-    [draft.editingId, draft.published, onChangeDraft],
+    [
+      draft.editingId,
+      draft.editingPrevStoragePaths,
+      draft.stagedMediaPaths,
+      onChangeDraft,
+    ],
   );
 
   const validateStep = useCallback(
@@ -558,6 +554,7 @@ export function AdminArtistWizard({
             width: uploaded.width,
             height: uploaded.height,
           };
+          registerStagedMedia(uploaded.storagePath);
           finalUrl = uploaded.url;
           finalStoragePath = uploaded.storagePath;
           finalWidth = uploaded.width;
@@ -590,16 +587,31 @@ export function AdminArtistWizard({
         published: draft.published,
       };
 
+      const savedPaths = new Set(collectRecommendationStoragePaths(payload));
+      const unusedStaged = draft.stagedMediaPaths.filter(
+        (p) => p && !savedPaths.has(p),
+      );
+
       if (draft.editingId) {
         await updateRecommendation(
           draft.editingId,
           payload,
           draft.editingPrevStoragePaths,
         );
+        if (unusedStaged.length > 0) {
+          void Promise.allSettled(
+            unusedStaged.map((path) => deleteMediaAsset(path)),
+          );
+        }
         uploadedCoverCacheRef.current = null;
         onSaved('Ficha do artista atualizada.');
       } else {
         await createRecommendation(payload);
+        if (unusedStaged.length > 0) {
+          void Promise.allSettled(
+            unusedStaged.map((path) => deleteMediaAsset(path)),
+          );
+        }
         uploadedCoverCacheRef.current = null;
         onSaved('Artista publicado em Recomendações.');
       }
@@ -1058,6 +1070,7 @@ export function AdminArtistWizard({
                       syncHint={discSyncHint}
                       pendingFlushRef={discographyFlushRef}
                       onUploadingChange={setSubUploading}
+                      onAssetUploaded={registerStagedMedia}
                       onChange={handleDiscographyChange}
                     />
                   </>
@@ -1077,6 +1090,7 @@ export function AdminArtistWizard({
                       published={draft.published}
                       syncHint={mediaSyncHint}
                       onUploadingChange={setSubUploading}
+                      onAssetUploaded={registerStagedMedia}
                       onChange={handleBandPhotosChange}
                     />
 

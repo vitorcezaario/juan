@@ -51,6 +51,7 @@ interface AdminAuthContextValue {
   recoveryNotice: string | null;
   signingIn: boolean;
   authError: string | null;
+  clearAuthError: () => void;
   refreshAuthStatus: () => Promise<void>;
   setupInitialAdmin: (username: string, password: string) => Promise<void>;
   signIn: (username: string, password: string) => Promise<void>;
@@ -73,11 +74,16 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
   const refreshAuthStatus = useCallback(async () => {
     try {
       const status = await apiFetch<AuthStatusResponse>('/api/auth/status');
       setConfigured(status.configured);
       setAuthMode(status.mode);
+      setAuthError(null);
       if (status.authenticated && status.username) {
         setUsername(status.username);
       } else {
@@ -245,6 +251,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       recoveryNotice,
       signingIn,
       authError,
+      clearAuthError,
       refreshAuthStatus,
       setupInitialAdmin,
       signIn,
@@ -263,6 +270,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
       recoveryNotice,
       signingIn,
       authError,
+      clearAuthError,
       refreshAuthStatus,
       setupInitialAdmin,
       signIn,

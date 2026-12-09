@@ -28,7 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAdminAuth } from '../contexts/AdminAuthContext';
-import { useResolvedMediaUrl } from '../lib/mediaStore';
+import { deleteMediaAsset, useResolvedMediaUrl } from '../lib/mediaStore';
 import {
   collectRecommendationStoragePaths,
   createArtwork,
@@ -42,7 +42,6 @@ import {
   FIELD_LIMITS,
   subscribeAllCollectionAdmin,
   swapItemsOrder,
-  syncRecommendationBandPhotos,
   togglePublished,
   updateArtwork,
   updatePhoto,
@@ -58,6 +57,7 @@ import {
   type RecommendationCategory,
   type RecommendationRecord,
 } from '../lib/portfolioData';
+import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import type { PageRoute } from '../components/SiteNav';
 import {
   SketchBox,
@@ -143,6 +143,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     recoveryNotice,
     signingIn,
     authError,
+    clearAuthError,
+    refreshAuthStatus,
     setupInitialAdmin,
     signIn,
     verifyTwoFactor,
@@ -183,14 +185,26 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [artistDraft, setArtistDraft] = useState<ArtistDraftState | null>(null);
   const [artistBaseline, setArtistBaseline] =
     useState<ArtistDraftState | null>(null);
-  const [pendingArtistAction, setPendingArtistAction] = useState<
-    (() => void) | null
-  >(null);
+  const [pendingArtistAction, setPendingArtistAction] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    run: () => void | Promise<void>;
+  } | null>(null);
+  const [discardingDraft, setDiscardingDraft] = useState(false);
 
   const hasUnsavedArtistDraft = useMemo(() => {
     if (!artistDraft) return false;
     return isArtistDraftDirty(artistDraft, artistBaseline);
   }, [artistDraft, artistBaseline]);
+
+  // Recarrega status de autenticação ao abrir /admin caso tenha ocorrido erro transitório na inicialização
+  useEffect(() => {
+    if (!isAdmin && !mfaRequired) {
+      void refreshAuthStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Proteção ao fechar a aba do navegador quando há rascunho de Artista não salvo
   useEffect(() => {
@@ -214,16 +228,28 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     };
   }, []);
 
-  const clearArtistDraft = useCallback(() => {
-    setArtistDraft((prev) => {
-      if (prev?.filePreviewUrl) {
-        URL.revokeObjectURL(prev.filePreviewUrl);
+  const clearArtistDraft = useCallback(
+    async (cleanupStagedMedia = false) => {
+      const current = artistDraftRef.current;
+      if (current?.filePreviewUrl) {
+        URL.revokeObjectURL(current.filePreviewUrl);
       }
-      return null;
-    });
-    setArtistBaseline(null);
-    setArtistWizardOpen(false);
-  }, []);
+      setArtistDraft(null);
+      setArtistBaseline(null);
+      setArtistWizardOpen(false);
+      if (cleanupStagedMedia && current?.stagedMediaPaths.length) {
+        const toDelete = current.stagedMediaPaths.filter(
+          (p) => p && !current.editingPrevStoragePaths.includes(p),
+        );
+        if (toDelete.length > 0) {
+          await Promise.allSettled(
+            toDelete.map((path) => deleteMediaAsset(path)),
+          );
+        }
+      }
+    },
+    [],
+  );
 
   // =========================================================================
   // Estado do editor simples (1 etapa) para ARTES, FOTOS e ÁLBUNS
@@ -261,6 +287,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [albumListenUrl, setAlbumListenUrl] = useState('');
   const [albumLinks, setAlbumLinks] = useState<ExternalLinkItem[]>([]);
   const [albumPhotos, setAlbumPhotos] = useState<MediaPhotoItem[]>([]);
+  const [albumStagedMediaPaths, setAlbumStagedMediaPaths] = useState<string[]>(
+    [],
+  );
   const [albumMediaSyncHint, setAlbumMediaSyncHint] = useState<string | null>(
     null,
   );
@@ -268,9 +297,24 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [variant, setVariant] = useState<SketchVariant>('a');
   const [published, setPublished] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [simpleSubUploading, setSimpleSubUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useBodyScrollLock(
+    isAdmin && (simpleModalOpen || Boolean(pendingArtistAction)),
+  );
+
+  // Limpa modais abertos se a sessão expirar ou o usuário sair do painel
+  useEffect(() => {
+    if (isAdmin) return;
+    setSimpleModalOpen(false);
+    setPendingArtistAction(null);
+    setArtistWizardOpen(false);
+    setShowSecurityPanel(false);
+    setConfirmDeleteId(null);
+  }, [isAdmin]);
 
   useEffect(() => {
     if (!authReady || !isAdmin) return;
@@ -307,18 +351,6 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     };
   }, [filePreviewUrl]);
 
-  // Fecha o modal simples com ESC
-  useEffect(() => {
-    if (!simpleModalOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !submitting) {
-        setSimpleModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [simpleModalOpen, submitting]);
-
   const resetSimpleForm = useCallback(() => {
     setEditingId(null);
     setEditingStoragePath('');
@@ -346,15 +378,49 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlbumListenUrl('');
     setAlbumLinks([]);
     setAlbumPhotos([]);
+    setAlbumStagedMediaPaths([]);
     setAlbumMediaSyncHint(null);
     setVariant('a');
     setPublished(true);
+    setSimpleSubUploading(false);
     setFormError(null);
     setUploadProgress(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   }, []);
+
+  const closeAndDiscardSimpleModal = useCallback(() => {
+    if (submitting || simpleSubUploading) return;
+    if (albumStagedMediaPaths.length > 0) {
+      const toDelete = albumStagedMediaPaths.filter(
+        (p) => p && !editingPrevStoragePaths.includes(p),
+      );
+      if (toDelete.length > 0) {
+        void Promise.allSettled(toDelete.map((path) => deleteMediaAsset(path)));
+      }
+    }
+    resetSimpleForm();
+    setSimpleModalOpen(false);
+  }, [
+    albumStagedMediaPaths,
+    editingPrevStoragePaths,
+    resetSimpleForm,
+    simpleSubUploading,
+    submitting,
+  ]);
+
+  // Fecha o modal simples com ESC
+  useEffect(() => {
+    if (!simpleModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeAndDiscardSimpleModal();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [closeAndDiscardSimpleModal, simpleModalOpen]);
 
   const recCounts = useMemo(() => {
     let artistCount = 0;
@@ -401,12 +467,18 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       return;
     }
     if (hasUnsavedArtistDraft) {
-      setPendingArtistAction(() => () => {
-        clearArtistDraft();
-        const fresh = createEmptyArtistDraft(nextSortOrder);
-        setArtistDraft(fresh);
-        setArtistBaseline(null);
-        setArtistWizardOpen(true);
+      setPendingArtistAction({
+        title: 'descartar rascunho anterior?',
+        description:
+          'Você já tem um rascunho de artista guardado. Deseja manter o rascunho anterior ou descartá-lo para criar um novo artista?',
+        confirmLabel: 'descartar',
+        run: async () => {
+          await clearArtistDraft(true);
+          const fresh = createEmptyArtistDraft(nextSortOrder);
+          setArtistDraft(fresh);
+          setArtistBaseline(null);
+          setArtistWizardOpen(true);
+        },
       });
       return;
     }
@@ -422,18 +494,24 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       setArtistWizardOpen(true);
       return;
     }
-    const launch = () => {
-      clearArtistDraft();
+    const launch = async () => {
+      await clearArtistDraft(true);
       const loaded = createArtistDraftFromRecord(item);
       setArtistDraft(loaded);
       setArtistBaseline(loaded);
       setArtistWizardOpen(true);
     };
     if (hasUnsavedArtistDraft) {
-      setPendingArtistAction(() => launch);
+      setPendingArtistAction({
+        title: 'descartar rascunho anterior?',
+        description:
+          'Você já tem um rascunho de artista guardado. Deseja manter o rascunho anterior ou descartá-lo para abrir este outro artista?',
+        confirmLabel: 'descartar',
+        run: launch,
+      });
       return;
     }
-    launch();
+    void launch();
   };
 
   const openNewSimpleModal = () => {
@@ -522,42 +600,33 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
 
   const handleAlbumPhotosChange = useCallback(
     (nextPhotos: MediaPhotoItem[], removedStoragePath?: string) => {
+      const shouldDeleteStaged = Boolean(
+        removedStoragePath &&
+          albumStagedMediaPaths.includes(removedStoragePath) &&
+          !editingPrevStoragePaths.includes(removedStoragePath),
+      );
+      if (shouldDeleteStaged && removedStoragePath) {
+        void deleteMediaAsset(removedStoragePath);
+        setAlbumStagedMediaPaths((prev) =>
+          prev.filter((p) => p !== removedStoragePath),
+        );
+      }
+
       setAlbumPhotos(nextPhotos);
-      if (editingId && activeTab === 'recommendations') {
-        setAlbumMediaSyncHint('Salvando mídias...');
-        void syncRecommendationBandPhotos(
-          editingId,
-          nextPhotos,
-          published,
-          removedStoragePath ? [removedStoragePath] : [],
-        )
-          .then((saved) => {
-            setEditingPrevStoragePaths((prev) => {
-              const set = new Set(
-                prev.filter((p) => p && p !== removedStoragePath),
-              );
-              for (const photo of saved) {
-                if (photo.storagePath) set.add(photo.storagePath);
-              }
-              return Array.from(set);
-            });
-            setAlbumMediaSyncHint(
-              `${saved.length} ${saved.length === 1 ? 'mídia salva' : 'mídias salvas'}`,
-            );
-          })
-          .catch((err) => {
-            setAlbumMediaSyncHint(null);
-            setFormError(
-              err instanceof Error ? err.message : 'Erro ao salvar mídias.',
-            );
-          });
+      if (nextPhotos.length > 0) {
+        setAlbumMediaSyncHint(
+          `${nextPhotos.length} ${nextPhotos.length === 1 ? 'mídia pronta' : 'mídias prontas'} para ${editingId ? 'salvar' : 'publicar'}`,
+        );
+      } else {
+        setAlbumMediaSyncHint(null);
       }
     },
-    [activeTab, editingId, published],
+    [albumStagedMediaPaths, editingId, editingPrevStoragePaths],
   );
 
   const handleSimpleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (submitting || simpleSubUploading) return;
     setFormError(null);
 
     const isAlbumMode =
@@ -576,6 +645,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         [albumListenUrl, 'O link para ouvir'],
         [albumSpotifyUrl, 'O link do Spotify'],
         [albumSoundcloudUrl, 'O link do SoundCloud'],
+        [albumInstagramUrl, 'O link do Instagram'],
       ];
       for (const [urlVal, label] of checks) {
         const err = validateOptionalHttpsUrl(urlVal, label);
@@ -592,6 +662,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
 
     setSubmitting(true);
+    let newlyUploadedMainPath = '';
     try {
       const previousStoragePath = editingStoragePath;
       let finalUrl = imageUrl.trim();
@@ -606,6 +677,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           published,
           (pct) => setUploadProgress(pct),
         );
+        newlyUploadedMainPath = uploaded.storagePath;
         finalUrl = uploaded.url;
         finalStoragePath = uploaded.storagePath;
         finalWidth = uploaded.width;
@@ -682,22 +754,40 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           sortOrder,
           published,
         };
+        const savedPaths = new Set(collectRecommendationStoragePaths(payload));
+        const unusedStaged = albumStagedMediaPaths.filter(
+          (p) => p && !savedPaths.has(p),
+        );
         if (editingId) {
           await updateRecommendation(
             editingId,
             payload,
             editingPrevStoragePaths,
           );
+          if (unusedStaged.length > 0) {
+            void Promise.allSettled(
+              unusedStaged.map((path) => deleteMediaAsset(path)),
+            );
+          }
           setStatusMessage('Álbum atualizado em Recomendações.');
         } else {
           await createRecommendation(payload);
+          if (unusedStaged.length > 0) {
+            void Promise.allSettled(
+              unusedStaged.map((path) => deleteMediaAsset(path)),
+            );
+          }
           setStatusMessage('Álbum publicado em Recomendações.');
         }
       }
 
+      newlyUploadedMainPath = '';
       resetSimpleForm();
       setSimpleModalOpen(false);
     } catch (error) {
+      if (newlyUploadedMainPath) {
+        void deleteMediaAsset(newlyUploadedMainPath);
+      }
       setFormError(
         error instanceof Error
           ? error.message
@@ -719,7 +809,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         await deleteRecommendation(item as RecommendationRecord);
       }
       if (artistDraft?.editingId === item.id) {
-        clearArtistDraft();
+        clearArtistDraft(true);
       }
       setConfirmDeleteId(null);
       setStatusMessage('Item removido.');
@@ -924,6 +1014,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       setUseRecoveryMode((prev) => !prev);
                       setMfaCode('');
                       setLocalAuthError(null);
+                      clearAuthError();
                     }}
                     className="cursor-pointer text-[var(--page-ink-soft)] underline-offset-4 hover:text-[var(--page-ink)] hover:underline"
                   >
@@ -1125,9 +1216,15 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   ? onNavigate(activeSectionMeta.route)
                   : onBackToSite();
               if (hasUnsavedArtistDraft) {
-                setPendingArtistAction(() => () => {
-                  clearArtistDraft();
-                  leave();
+                setPendingArtistAction({
+                  title: 'sair e descartar rascunho?',
+                  description:
+                    'Você tem um rascunho de artista não salvo. Se voltar para o site agora, as alterações e fotos enviadas desse rascunho serão descartadas.',
+                  confirmLabel: 'descartar e sair',
+                  run: async () => {
+                    await clearArtistDraft(true);
+                    leave();
+                  },
                 });
                 return;
               }
@@ -1142,9 +1239,15 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             type="button"
             onClick={() => {
               if (hasUnsavedArtistDraft) {
-                setPendingArtistAction(() => () => {
-                  clearArtistDraft();
-                  void signOutUser();
+                setPendingArtistAction({
+                  title: 'encerrar sessão e descartar rascunho?',
+                  description:
+                    'Você tem um rascunho de artista não salvo. Se sair do painel agora, as alterações e fotos enviadas desse rascunho serão descartadas.',
+                  confirmLabel: 'descartar e sair',
+                  run: async () => {
+                    await clearArtistDraft(true);
+                    await signOutUser();
+                  },
                 });
                 return;
               }
@@ -1369,7 +1472,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={clearArtistDraft}
+                  onClick={() => clearArtistDraft(true)}
                   className="inline-flex min-h-[36px] cursor-pointer items-center px-2.5 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-accent)]"
                 >
                   Descartar
@@ -1618,10 +1721,10 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               setArtistWizardOpen(false);
             }}
             onDiscardAndClose={() => {
-              clearArtistDraft();
+              clearArtistDraft(true);
             }}
             onSaved={(msg) => {
-              clearArtistDraft();
+              clearArtistDraft(false);
               setStatusMessage(msg);
             }}
           />
@@ -1638,7 +1741,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => setPendingArtistAction(null)}
+            onClick={() => {
+              if (!discardingDraft) setPendingArtistAction(null);
+            }}
             className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--page-scrim)] p-4 backdrop-blur-[2px]"
           >
             <div
@@ -1656,32 +1761,40 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   id="replace-draft-title"
                   className="font-sketch text-xl text-[var(--page-ink)]"
                 >
-                  descartar rascunho anterior?
+                  {pendingArtistAction.title}
                 </h2>
                 <p className="text-xs leading-relaxed text-[var(--page-ink-soft)]">
-                  Você já tem um rascunho de artista guardado. Deseja manter o
-                  rascunho anterior ou descartá-lo para abrir este outro
-                  artista?
+                  {pendingArtistAction.description}
                 </p>
                 <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
-                    onClick={() => {
+                    disabled={discardingDraft}
+                    onClick={async () => {
+                      if (discardingDraft) return;
                       const action = pendingArtistAction;
-                      setPendingArtistAction(null);
-                      action();
+                      setDiscardingDraft(true);
+                      try {
+                        await action.run();
+                        setPendingArtistAction(null);
+                      } finally {
+                        setDiscardingDraft(false);
+                      }
                     }}
-                    className="font-sketch min-h-[42px] cursor-pointer border border-[var(--page-accent)] bg-[var(--page-accent-soft)] px-4 py-1.5 text-base text-[var(--page-ink)] transition-colors hover:bg-[var(--page-accent)] hover:text-white"
+                    className="font-sketch min-h-[42px] cursor-pointer border border-[var(--page-accent)] bg-[var(--page-accent-soft)] px-4 py-1.5 text-base text-[var(--page-ink)] transition-colors hover:bg-[var(--page-accent)] hover:text-white disabled:cursor-wait disabled:opacity-60"
                   >
-                    descartar
+                    {discardingDraft
+                      ? 'limpando...'
+                      : pendingArtistAction.confirmLabel}
                   </button>
                   <button
                     type="button"
+                    disabled={discardingDraft}
                     onClick={() => {
                       setPendingArtistAction(null);
                       setArtistWizardOpen(true);
                     }}
-                    className="font-sketch min-h-[42px] cursor-pointer border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1.5 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                    className="font-sketch min-h-[42px] cursor-pointer border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1.5 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:opacity-60"
                   >
                     manter
                   </button>
@@ -1705,9 +1818,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
-            onClick={() => {
-              if (!submitting) setSimpleModalOpen(false);
-            }}
+            onClick={closeAndDiscardSimpleModal}
             className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-scrim)] px-3 py-4 backdrop-blur-[2px] sm:px-5 sm:py-6"
           >
             <motion.div
@@ -1740,11 +1851,10 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   </h2>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!submitting) setSimpleModalOpen(false);
-                    }}
+                    onClick={closeAndDiscardSimpleModal}
+                    disabled={submitting || simpleSubUploading}
                     aria-label="Fechar formulário"
-                    className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+                    className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:opacity-50"
                   >
                     <X className="h-5 w-5" aria-hidden="true" />
                   </button>
@@ -2026,6 +2136,14 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                         maxItems={FIELD_LIMITS.maxBandPhotos}
                         published={published}
                         syncHint={albumMediaSyncHint}
+                        onUploadingChange={setSimpleSubUploading}
+                        onAssetUploaded={(storagePath) =>
+                          setAlbumStagedMediaPaths((prev) =>
+                            prev.includes(storagePath)
+                              ? prev
+                              : [...prev, storagePath],
+                          )
+                        }
                         onChange={handleAlbumPhotosChange}
                       />
                     </>
@@ -2090,14 +2208,16 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || simpleSubUploading}
                     className="font-sketch mt-1 inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center border-2 border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-2 text-base text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-50"
                   >
                     {submitting
                       ? 'salvando...'
-                      : editingId
-                        ? 'salvar alterações'
-                        : 'publicar'}
+                      : simpleSubUploading
+                        ? 'enviando mídia...'
+                        : editingId
+                          ? 'salvar alterações'
+                          : 'publicar'}
                   </button>
                 </form>
               </SketchBox>

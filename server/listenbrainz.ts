@@ -68,6 +68,23 @@ const spotifyCoverCache = new Map<
   { expiresAt: number; coverUrl: string | null }
 >();
 
+function setBoundedCacheEntry<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  maxSize: number,
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) break;
+    map.delete(oldestKey);
+  }
+}
+
 function readEnvUsername(): string {
   const names = ['LISTENBRAINZ_USERNAME', 'LISTEN_BRAINZ_USERNAME'];
   for (const name of names) {
@@ -149,22 +166,28 @@ async function fetchSpotifyOEmbedCover(
       signal: controller.signal,
     });
     if (!response.ok) {
-      spotifyCoverCache.set(spotifyUrl, {
-        expiresAt: now + 10 * 60 * 1000,
-        coverUrl: null,
-      });
+      setBoundedCacheEntry(
+        spotifyCoverCache,
+        spotifyUrl,
+        {
+          expiresAt: now + 10 * 60 * 1000,
+          coverUrl: null,
+        },
+        200,
+      );
       return null;
     }
     const data = (await response.json()) as { thumbnail_url?: unknown };
     const coverUrl = sanitizeHttpUrl(data.thumbnail_url);
-    spotifyCoverCache.set(spotifyUrl, {
-      expiresAt: now + COVER_CACHE_TTL_MS,
-      coverUrl,
-    });
-    if (spotifyCoverCache.size > 200) {
-      const firstKey = spotifyCoverCache.keys().next().value;
-      if (firstKey) spotifyCoverCache.delete(firstKey);
-    }
+    setBoundedCacheEntry(
+      spotifyCoverCache,
+      spotifyUrl,
+      {
+        expiresAt: now + COVER_CACHE_TTL_MS,
+        coverUrl,
+      },
+      200,
+    );
     return coverUrl;
   } catch {
     return null;
@@ -324,10 +347,15 @@ export async function fetchLatestListenBrainzTrack(
         profileUrl,
         track: null,
       };
-      cachedResults.set(cacheKey, {
-        expiresAt: now + CACHE_TTL_MS,
-        data: emptyData,
-      });
+      setBoundedCacheEntry(
+        cachedResults,
+        cacheKey,
+        {
+          expiresAt: now + CACHE_TTL_MS,
+          data: emptyData,
+        },
+        50,
+      );
       return { status: 200, body: emptyData };
     }
 
@@ -382,16 +410,17 @@ export async function fetchLatestListenBrainzTrack(
           : null,
     };
 
-    cachedResults.set(cacheKey, {
-      expiresAt: now + CACHE_TTL_MS,
-      data,
-    });
-    if (cachedResults.size > 50) {
-      const firstKey = cachedResults.keys().next().value;
-      if (firstKey) cachedResults.delete(firstKey);
-    }
+    setBoundedCacheEntry(
+      cachedResults,
+      cacheKey,
+      {
+        expiresAt: now + CACHE_TTL_MS,
+        data,
+      },
+      50,
+    );
     if (data.track) {
-      lastGoodResults.set(cacheKey, data);
+      setBoundedCacheEntry(lastGoodResults, cacheKey, data, 50);
     }
 
     return { status: 200, body: data };

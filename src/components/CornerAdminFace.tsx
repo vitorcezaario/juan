@@ -84,7 +84,7 @@ export function CornerAdminFace({ theme, onOpenAdmin }: CornerAdminFaceProps) {
   const [r, g, b] = THEME_INK_RGB[theme];
 
   return (
-    <div className="fixed top-5 left-5 z-30 sm:top-7 sm:left-8">
+    <div className="absolute top-3.5 left-4 z-30 sm:fixed sm:top-7 sm:left-8">
       <button
         type="button"
         onClick={handleClick}
@@ -108,7 +108,7 @@ export function CornerAdminFace({ theme, onOpenAdmin }: CornerAdminFaceProps) {
               : { y: 0, rotate: -1.4, scale: 1 }
           }
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className={`relative w-[36px] origin-bottom transition-opacity duration-150 sm:w-[44px] ${
+          className={`relative w-[30px] origin-bottom transition-opacity duration-150 sm:w-[44px] ${
             isSmiling ? 'opacity-95' : 'opacity-72 group-hover:opacity-92'
           }`}
         >

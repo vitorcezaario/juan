@@ -337,7 +337,7 @@ function sanitizeDatabaseUrl(raw: string): string {
   return cleaned;
 }
 
-function resolveDatabaseUrl(): string | null {
+export function resolveDatabaseUrl(): string | null {
   const priorityKeys = [
     'DATABASE_URL',
     'POSTGRES_URL',

@@ -20,6 +20,7 @@ import type {
   RecommendationCategory,
   RecommendationRecord,
 } from '../lib/portfolioData';
+import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 
 export interface BandDossierSlot {
   id: string;
@@ -50,6 +51,7 @@ interface BandDossierModalProps {
 }
 
 export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
+  useBodyScrollLock(true);
   const prefersReducedMotion = useReducedMotion();
   const [zoomedPhoto, setZoomedPhoto] = useState<{
     src: string;
@@ -170,7 +172,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           cornerTicks
           crosshatchShadow
           className="paper-sheet-grain w-full"
-          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden p-5 sm:p-8"
+          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden px-7 py-7 sm:px-14 sm:py-11"
         >
           {/* Barra superior fixa */}
           <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
@@ -212,7 +214,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           </div>
 
           {/* Conteúdo rolável unificado */}
-          <div className="flex-1 overflow-y-auto pr-1">
+          <div className="flex-1 overflow-y-auto px-1 pr-2.5 sm:px-1.5 sm:pr-3">
             <div className="flex flex-col gap-6 pb-2">
               {/* 1. Cabeçalho: capa + vinil, identidade, cidade, integrantes e links */}
               <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[185px_1fr] sm:gap-8">
@@ -346,7 +348,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                     }
                     className="font-sketch inline-flex cursor-pointer items-baseline gap-1 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/35 px-2.5 py-0.5 text-xs text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]"
                   >
-                    <span>álbuns e músicas</span>
+                    <span>álbuns e singles</span>
                     <span className="font-sans text-[10px] tabular-nums opacity-70">
                       {discography.length}
                     </span>
@@ -400,7 +402,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   <SketchDivider orientation="horizontal" variant="a" dashed />
                   <h3 className="font-sketch flex items-center gap-1.5 text-base text-[var(--page-ink)]">
                     <Disc3 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>capas dos álbuns e músicas ({discography.length})</span>
+                    <span>capas dos álbuns e singles ({discography.length})</span>
                   </h3>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     {discography.map((disc, idx) => (
@@ -506,6 +508,14 @@ function DiscographyCard({
 }: {
   disc: NonNullable<RecommendationRecord['discography']>[number];
 }) {
+  const typeLabel =
+    disc.releaseType === 'single'
+      ? 'single'
+      : disc.releaseType === 'album'
+        ? 'álbum'
+        : '';
+  const metaLine = [typeLabel, disc.year].filter(Boolean).join(' · ');
+
   const inner = (
     <div className="group flex h-full flex-col gap-1.5 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/30 p-2 transition-colors hover:border-[var(--page-ink)]">
       <div className="flex aspect-square w-full items-center justify-center overflow-hidden bg-[var(--page-surface-inner)]/70">
@@ -527,7 +537,7 @@ function DiscographyCard({
           {disc.title}
         </p>
         <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--page-ink-soft)]">
-          <span>{disc.year || ''}</span>
+          <span className="truncate">{metaLine}</span>
           {disc.listenUrl && (
             <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}

@@ -886,12 +886,14 @@ export async function verifySessionToken(
     if (!sessionId) {
       sessionId = crypto.randomBytes(12).toString('hex');
     }
-    void db
-      .execute(
+    try {
+      await db.execute(
         'UPDATE fr0ggy_admin_sessions SET session_id = $1, last_seen_at = $2 WHERE token_hash = $3',
         [sessionId, now, tokenHash],
-      )
-      .catch(() => {});
+      );
+    } catch {
+      // Não bloqueia autenticação caso o update auxiliar falhe
+    }
   }
 
   return { username: row.username, expiresAt, sessionId };

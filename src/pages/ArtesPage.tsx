@@ -11,6 +11,7 @@ import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   getCachedPublishedArtworks,
+  hasCachedPublishedArtworks,
   subscribePublishedArtworks,
   type ArtworkRecord,
 } from '../lib/portfolioData';
@@ -124,6 +125,9 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const [artworks, setArtworks] = useState<ArtworkRecord[]>(
     getCachedPublishedArtworks,
   );
+  const [hasLoaded, setHasLoaded] = useState<boolean>(
+    hasCachedPublishedArtworks,
+  );
   const [measuredDims, setMeasuredDims] = useState<
     Record<string, { width: number; height: number }>
   >({});
@@ -135,15 +139,19 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
     return subscribePublishedArtworks(
       (items) => {
         setArtworks(items);
+        setHasLoaded(true);
       },
       () => {
         // Mantém moldura limpa caso o banco esteja momentaneamente indisponível
+        setHasLoaded(true);
       },
     );
   }, []);
 
   const slots = useMemo<MuralSlot[]>(() => {
-    if (artworks.length === 0) return EMPTY_MURAL_SLOTS;
+    if (artworks.length === 0) {
+      return hasLoaded ? EMPTY_MURAL_SLOTS : [{ id: 'loading-slot', variant: 'a' }];
+    }
     return artworks.map((art) => ({
       id: art.id,
       variant: art.variant,
@@ -153,7 +161,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       width: art.width,
       height: art.height,
     }));
-  }, [artworks]);
+  }, [artworks, hasLoaded]);
 
   const total = slots.length;
   const hasMultiple = total > 1;

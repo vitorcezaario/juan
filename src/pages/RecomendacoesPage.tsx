@@ -12,6 +12,7 @@ import {
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   getCachedPublishedRecommendations,
+  hasCachedPublishedRecommendations,
   subscribePublishedRecommendations,
   type RecommendationCategory,
   type RecommendationRecord,
@@ -30,6 +31,9 @@ export function RecomendacoesPage() {
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
   >(getCachedPublishedRecommendations);
+  const [hasLoadedRecommendations, setHasLoadedRecommendations] = useState(
+    hasCachedPublishedRecommendations,
+  );
   const [activeCategory, setActiveCategory] =
     useState<RecommendationCategory>('artist');
   const [selectedBand, setSelectedBand] = useState<BandDossierSlot | null>(
@@ -38,8 +42,13 @@ export function RecomendacoesPage() {
 
   useEffect(() => {
     return subscribePublishedRecommendations(
-      (items) => setRecommendations(items),
-      () => {},
+      (items) => {
+        setRecommendations(items);
+        setHasLoadedRecommendations(true);
+      },
+      () => {
+        setHasLoadedRecommendations(true);
+      },
     );
   }, []);
 
@@ -195,7 +204,7 @@ export function RecomendacoesPage() {
             cornerTicks
             crosshatchShadow
             className="w-full"
-            contentClassName="flex min-h-[380px] w-full flex-col justify-center p-5 sm:min-h-[450px] sm:p-8"
+            contentClassName="flex min-h-[380px] w-full flex-col justify-center px-7 py-7 sm:min-h-[450px] sm:px-12 sm:py-10"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
@@ -210,7 +219,12 @@ export function RecomendacoesPage() {
                 transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                 className="w-full"
               >
-                {visibleSlots.length === 0 ? (
+                {!hasLoadedRecommendations && visibleSlots.length === 0 ? (
+                  <div
+                    aria-hidden="true"
+                    className="min-h-[260px] w-full"
+                  />
+                ) : visibleSlots.length === 0 ? (
                   <div className="mx-auto flex max-w-[320px] flex-col items-center gap-3 py-10 text-center">
                     {activeCategory === 'album' && (
                       <div
