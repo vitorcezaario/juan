@@ -204,7 +204,7 @@ export function RecomendacoesPage() {
             cornerTicks
             crosshatchShadow
             className="w-full"
-            contentClassName="flex min-h-[380px] w-full flex-col justify-center px-7 py-7 sm:min-h-[450px] sm:px-12 sm:py-10"
+            contentClassName="flex min-h-[380px] w-full flex-col justify-center px-8 py-9 sm:min-h-[450px] sm:px-14 sm:py-12"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div

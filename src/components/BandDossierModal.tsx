@@ -172,7 +172,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           cornerTicks
           crosshatchShadow
           className="paper-sheet-grain w-full"
-          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden px-7 py-7 sm:px-14 sm:py-11"
+          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden px-10 py-11 sm:px-16 sm:py-14"
         >
           {/* Barra superior fixa */}
           <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
@@ -214,7 +214,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           </div>
 
           {/* Conteúdo rolável unificado */}
-          <div className="flex-1 overflow-y-auto px-1 pr-2.5 sm:px-1.5 sm:pr-3">
+          <div className="flex-1 overflow-y-auto px-1.5 pr-3 sm:px-2 sm:pr-4">
             <div className="flex flex-col gap-6 pb-2">
               {/* 1. Cabeçalho: capa + vinil, identidade, cidade, integrantes e links */}
               <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[185px_1fr] sm:gap-8">
@@ -508,13 +508,8 @@ function DiscographyCard({
 }: {
   disc: NonNullable<RecommendationRecord['discography']>[number];
 }) {
-  const typeLabel =
-    disc.releaseType === 'single'
-      ? 'single'
-      : disc.releaseType === 'album'
-        ? 'álbum'
-        : '';
-  const metaLine = [typeLabel, disc.year].filter(Boolean).join(' · ');
+  const isSingle = disc.releaseType === 'single';
+  const typeLabel = isSingle ? 'Single' : 'Álbum';
 
   const inner = (
     <div className="group flex h-full flex-col gap-1.5 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/30 p-2 transition-colors hover:border-[var(--page-ink)]">
@@ -532,12 +527,23 @@ function DiscographyCard({
           />
         )}
       </div>
-      <div className="flex min-w-0 flex-1 flex-col justify-between gap-0.5">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5">
         <p className="line-clamp-2 text-xs font-medium text-[var(--page-ink)]">
           {disc.title}
         </p>
-        <div className="flex items-center justify-between gap-1 text-[11px] text-[var(--page-ink-soft)]">
-          <span className="truncate">{metaLine}</span>
+        <div className="flex items-center justify-between gap-1.5 text-[11px] text-[var(--page-ink-soft)]">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex shrink-0 items-center border px-1.5 py-0.5 text-[10px] leading-none font-medium tracking-wide uppercase ${
+                isSingle
+                  ? 'border-[var(--page-accent)]/55 bg-[var(--page-accent-soft)]/55 text-[var(--page-ink)]'
+                  : 'border-[var(--page-ink)]/30 bg-[var(--page-surface)]/80 text-[var(--page-ink-soft)]'
+              }`}
+            >
+              {typeLabel}
+            </span>
+            {disc.year && <span className="truncate">{disc.year}</span>}
+          </div>
           {disc.listenUrl && (
             <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
           )}
