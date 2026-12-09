@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { RotateCcw } from 'lucide-react';
 import { LoadingScreen } from './components/LoadingScreen';
+import { CornerAdminFace } from './components/CornerAdminFace';
 import { FilmScratchOverlay } from './components/FilmScratchOverlay';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
@@ -75,7 +75,6 @@ function AppShell() {
   const [isLoading, setIsLoading] = useState(
     () => resolveRoute(window.location.pathname) !== '/admin',
   );
-  const [replayCount, setReplayCount] = useState(0);
   const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
 
   const isAdminRoute = currentRoute === '/admin';
@@ -119,17 +118,11 @@ function AppShell() {
     setIsLoading(false);
   }, []);
 
-  const handleReplayLoading = useCallback(() => {
-    setReplayCount((count) => count + 1);
-    setIsLoading(true);
-  }, []);
-
   return (
     <div className="relative min-h-dvh w-full overflow-x-hidden bg-[var(--page-bg)] text-[var(--page-ink)] transition-colors duration-200">
       <AnimatePresence mode="wait">
         {isLoading && (
           <LoadingScreen
-            key={replayCount}
             theme={theme}
             onComplete={handleLoadingComplete}
           />
@@ -139,6 +132,14 @@ function AppShell() {
       {/* Ruído analógico fino + poeira e arranhões de película 16mm */}
       <div aria-hidden="true" className="site-noise-overlay" />
       <FilmScratchOverlay />
+
+      {/* Rostinho discreto no canto superior esquerdo: sorri ao clicar e abre o /admin com clique duplo */}
+      {!isLoading && !isAdminRoute && (
+        <CornerAdminFace
+          theme={theme}
+          onOpenAdmin={() => handleNavigate('/admin')}
+        />
+      )}
 
       {/* Menu discreto no canto superior direito para escolher a cor/tinta do site */}
       {!isLoading && <ThemeMenu theme={theme} onChange={setTheme} />}
@@ -199,9 +200,9 @@ function AppShell() {
               vectorEffect="non-scaling-stroke"
               opacity="0.34"
             />
-            {/* Traços sutis de hachura nos 4 cantos da folha */}
+            {/* Traços sutis de hachura nos cantos livres da folha */}
             <path
-              d="M 10 28 L 28 10 M 10 42 L 42 10 M 958 10 L 990 42 M 972 10 L 990 28 M 10 958 L 42 990 M 10 972 L 28 990 M 958 990 L 990 958 M 972 990 L 990 972"
+              d="M 958 10 L 990 42 M 972 10 L 990 28 M 10 958 L 42 990 M 10 972 L 28 990 M 958 990 L 990 958 M 972 990 L 990 972"
               fill="none"
               stroke="var(--page-ink)"
               strokeWidth="1.2"
@@ -212,8 +213,7 @@ function AppShell() {
           </g>
         </svg>
 
-        {/* Marcas sutis de registro de folha de animação 2D nos cantos internos */}
-        <CornerRegistrationMark className="top-5 left-5 sm:top-6 sm:left-6" />
+        {/* Marca sutil de registro de folha de animação 2D no canto inferior esquerdo */}
         <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
 
         {!isAdminRoute && (
@@ -265,34 +265,6 @@ function AppShell() {
           </AnimatePresence>
         </main>
       </div>
-
-      {/* Controle discreto desenhado à mão para rever a tela de carregamento */}
-      {!isLoading && !isAdminRoute && (
-        <button
-          type="button"
-          onClick={handleReplayLoading}
-          className="font-sketch sketch-boil-hover fixed right-5 bottom-5 z-20 inline-flex cursor-pointer items-center gap-1.5 bg-[var(--page-surface)]/90 px-3 py-1.5 text-[13px] whitespace-nowrap text-[var(--page-ink-soft)] opacity-75 transition-all duration-150 hover:text-[var(--page-ink)] hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-        >
-          <svg
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-            className="sketch-boil-target pointer-events-none absolute inset-0 h-full w-full overflow-visible"
-          >
-            <path
-              d="M 2 5 C 32 1, 68 7, 98 3 C 99 35, 97 68, 98 96 C 69 99, 31 94, 3 97 C 1 66, 3 34, 2 5 Z"
-              fill="none"
-              stroke="var(--page-ink)"
-              strokeWidth="1.65"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0.72"
-            />
-          </svg>
-          <RotateCcw className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span className="relative z-10">Rever loading</span>
-        </button>
-      )}
     </div>
   );
 }
