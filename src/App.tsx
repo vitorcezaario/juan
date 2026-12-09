@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LoadingScreen } from './components/LoadingScreen';
 import { CornerAdminFace } from './components/CornerAdminFace';
@@ -8,10 +8,13 @@ import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
 import { prefetchPublicPortfolio } from './lib/portfolioData';
-import { AdminPage } from './pages/AdminPage';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
+
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
+);
 
 type AppRoute = PageRoute | '/admin';
 
@@ -251,10 +254,23 @@ function AppShell() {
               className="w-full"
             >
               {currentRoute === '/admin' ? (
-                <AdminPage
-                  onBackToSite={() => handleNavigate('/')}
-                  onNavigate={(route) => handleNavigate(route)}
-                />
+                <Suspense
+                  fallback={
+                    <section
+                      aria-label="Área administrativa"
+                      className="flex min-h-[60dvh] w-full items-center justify-center"
+                    >
+                      <p className="font-sketch text-lg text-[var(--page-ink-soft)]">
+                        abrindo estúdio...
+                      </p>
+                    </section>
+                  }
+                >
+                  <AdminPage
+                    onBackToSite={() => handleNavigate('/')}
+                    onNavigate={(route) => handleNavigate(route)}
+                  />
+                </Suspense>
               ) : currentRoute === '/recomendacoes' ? (
                 <RecomendacoesPage />
               ) : currentRoute === '/fotos' ? (
