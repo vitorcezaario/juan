@@ -68,7 +68,7 @@ export function ThemeMenu({
       className={
         isInline
           ? 'relative shrink-0'
-          : 'fixed bottom-4 left-4 z-30 sm:top-6 sm:right-6 sm:bottom-auto sm:left-auto'
+          : 'fixed top-4 right-4 z-30 sm:top-6 sm:right-6'
       }
     >
       <button
@@ -123,19 +123,19 @@ export function ThemeMenu({
             initial={
               prefersReducedMotion
                 ? { opacity: 0 }
-                : { opacity: 0, y: 4, scale: 0.97 }
+                : { opacity: 0, y: isInline ? 4 : -4, scale: 0.97 }
             }
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={
               prefersReducedMotion
                 ? { opacity: 0 }
-                : { opacity: 0, y: 4, scale: 0.97 }
+                : { opacity: 0, y: isInline ? 4 : -4, scale: 0.97 }
             }
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
             className={
               isInline
                 ? 'absolute right-0 bottom-12 z-40 w-40 origin-bottom-right'
-                : 'absolute bottom-12 left-0 w-40 origin-bottom-left sm:top-12 sm:right-0 sm:bottom-auto sm:left-auto sm:origin-top-right'
+                : 'absolute top-12 right-0 z-40 w-40 origin-top-right'
             }
           >
             <SketchBox

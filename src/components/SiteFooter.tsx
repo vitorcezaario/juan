@@ -3,7 +3,6 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
 import { DrawnVinylDisc } from './DrawnVinylDisc';
 import { SketchDivider } from './SketchPrimitives';
-import { ThemeMenu, type SiteTheme } from './ThemeMenu';
 import type { PageRoute } from './SiteNav';
 import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 import {
@@ -15,8 +14,6 @@ import {
 } from '../lib/previewAudio';
 
 interface SiteFooterProps {
-  theme: SiteTheme;
-  onThemeChange: (theme: SiteTheme) => void;
   currentRoute: PageRoute;
   onNavigate: (route: PageRoute) => void;
 }
@@ -29,8 +26,6 @@ function formatSeconds(sec: number): string {
 }
 
 export function SiteFooter({
-  theme,
-  onThemeChange,
   currentRoute,
   onNavigate,
 }: SiteFooterProps) {
@@ -205,8 +200,8 @@ export function SiteFooter({
           )}
         </AnimatePresence>
 
-        {/* Controles discretos do rodapé: pausar efeitos visuais + seletor de tema */}
-        <div className="ml-auto flex items-center gap-2 sm:gap-3">
+        {/* Controle discreto do rodapé: pausar efeitos visuais */}
+        <div className="ml-auto flex items-center">
           <button
             type="button"
             onClick={toggleEffectsPaused}
@@ -261,17 +256,6 @@ export function SiteFooter({
               {effectsPaused ? 'efeitos pausados' : 'pausar efeitos'}
             </span>
           </button>
-
-          <span
-            aria-hidden="true"
-            className="h-3.5 w-px bg-[var(--page-ink)]/20"
-          />
-
-          <ThemeMenu
-            theme={theme}
-            onChange={onThemeChange}
-            placement="inline"
-          />
         </div>
       </div>
     </footer>

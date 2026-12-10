@@ -164,8 +164,8 @@ function AppShell() {
         />
       )}
 
-      {/* No /admin mantém o seletor flutuante; nas páginas públicas ele vive no rodapé do caderno */}
-      {!isLoading && isAdminRoute && (
+      {/* Menu discreto no canto superior direito para escolher a cor/tinta do site */}
+      {!isLoading && (
         <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
       )}
 
@@ -313,11 +313,9 @@ function AppShell() {
           </AnimatePresence>
         </main>
 
-        {/* Rodapé discreto com miniplayer de vinil, botão de pausar efeitos e seletor de tema */}
+        {/* Rodapé discreto com miniplayer de vinil e botão de pausar efeitos */}
         {!isLoading && !isAdminRoute && (
           <SiteFooter
-            theme={theme}
-            onThemeChange={setTheme}
             currentRoute={currentRoute}
             onNavigate={handleNavigate}
           />
