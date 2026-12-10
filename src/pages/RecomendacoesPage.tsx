@@ -28,6 +28,7 @@ import {
   stopPreviewAudio,
   usePreviewAudioState,
 } from '../lib/previewAudio';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 
 const RECOMMENDATION_TABS: {
   id: RecommendationCategory;
@@ -39,6 +40,7 @@ const RECOMMENDATION_TABS: {
 
 export function RecomendacoesPage() {
   const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
   const audioState = usePreviewAudioState();
   const [recommendations, setRecommendations] = useState<
     RecommendationRecord[]
@@ -62,12 +64,6 @@ export function RecomendacoesPage() {
         setHasLoadedRecommendations(true);
       },
     );
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      stopPreviewAudio();
-    };
   }, []);
 
   const allSlots = useMemo<BandDossierSlot[]>(() => {
@@ -357,17 +353,26 @@ export function RecomendacoesPage() {
                               }
                               className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
                             >
-                              {isAlbum && (
+                              {(isAlbum || isDirectPreview) && (
                                 <div
                                   aria-hidden="true"
-                                  className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[4%] -translate-y-1/2 transition-transform duration-200 ease-out group-hover:translate-x-[14%] group-hover:rotate-[10deg] motion-reduce:transition-none motion-reduce:group-hover:rotate-0 ${
-                                    isThisCardPlaying ? 'translate-x-[14%]' : ''
+                                  className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] -translate-y-1/2 transition-all duration-300 ease-out motion-reduce:transition-none ${
+                                    isAlbum
+                                      ? isThisCardPlaying
+                                        ? 'translate-x-[16%] opacity-100'
+                                        : 'translate-x-[4%] opacity-100 group-hover:translate-x-[14%] group-hover:rotate-[10deg] motion-reduce:group-hover:rotate-0'
+                                      : isThisCardPlaying
+                                        ? 'translate-x-[15%] opacity-100'
+                                        : isThisCardActive &&
+                                            audioState.status === 'paused'
+                                          ? 'translate-x-[10%] opacity-90'
+                                          : 'translate-x-0 opacity-0 group-hover:translate-x-[10%] group-hover:opacity-75'
                                   }`}
                                 >
                                   <div
                                     className={`h-full w-full ${
-                                      isThisCardPlaying && !prefersReducedMotion
-                                        ? 'animate-[spin_9s_linear_infinite]'
+                                      isThisCardPlaying && !shouldReduceEffects
+                                        ? 'animate-[spin_10s_linear_infinite]'
                                         : ''
                                     }`}
                                   >

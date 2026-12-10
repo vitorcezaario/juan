@@ -1,4 +1,4 @@
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Loader2, Pause, Play } from 'lucide-react';
 import type { PreviewTrack } from '../lib/portfolioData';
 import {
@@ -6,6 +6,7 @@ import {
   togglePreviewPlayPause,
   usePreviewAudioState,
 } from '../lib/previewAudio';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 
 interface CardPreviewPlayButtonProps {
   track: PreviewTrack;
@@ -22,7 +23,7 @@ export function CardPreviewPlayButton({
   artistLabel,
   onOpenFallback,
 }: CardPreviewPlayButtonProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects: prefersReducedMotion } = useEffectsPreference();
   const audioState = usePreviewAudioState();
 
   const isDirectAudio =
@@ -140,7 +141,7 @@ export function CardPreviewPlayButton({
  * está tocando no momento (estáticas se o usuário prefere movimento reduzido).
  */
 export function MiniSketchEqualizer() {
-  const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects: prefersReducedMotion } = useEffectsPreference();
 
   if (prefersReducedMotion) {
     return (

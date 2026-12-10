@@ -3,11 +3,17 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LoadingScreen } from './components/LoadingScreen';
 import { CornerAdminFace } from './components/CornerAdminFace';
 import { FilmScratchOverlay } from './components/FilmScratchOverlay';
+import { SiteFooter } from './components/SiteFooter';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
+import {
+  EffectsPreferenceProvider,
+  useEffectsPreference,
+} from './contexts/EffectsPreferenceContext';
 import { prefetchPublicPortfolio } from './lib/portfolioData';
+import { stopPreviewAudio } from './lib/previewAudio';
 import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
@@ -67,15 +73,18 @@ function resolveInitialTheme(): SiteTheme {
 export default function App() {
   return (
     <ErrorBoundary>
-      <AdminAuthProvider>
-        <AppShell />
-      </AdminAuthProvider>
+      <EffectsPreferenceProvider>
+        <AdminAuthProvider>
+          <AppShell />
+        </AdminAuthProvider>
+      </EffectsPreferenceProvider>
     </ErrorBoundary>
   );
 }
 
 function AppShell() {
   const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
   const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
     resolveRoute(window.location.pathname),
   );
@@ -85,6 +94,12 @@ function AppShell() {
   const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
 
   const isAdminRoute = currentRoute === '/admin';
+
+  useEffect(() => {
+    if (isAdminRoute) {
+      stopPreviewAudio();
+    }
+  }, [isAdminRoute]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -137,9 +152,9 @@ function AppShell() {
         )}
       </AnimatePresence>
 
-      {/* Ruído analógico fino + poeira e arranhões de película 16mm */}
+      {/* Ruído analógico fino + poeira e arranhões de película 16mm (respeita pausa de efeitos) */}
       <div aria-hidden="true" className="site-noise-overlay" />
-      <FilmScratchOverlay />
+      {!shouldReduceEffects && <FilmScratchOverlay />}
 
       {/* Rostinho discreto no canto superior esquerdo: sorri ao clicar e abre o /admin com clique duplo */}
       {!isLoading && !isAdminRoute && (
@@ -149,16 +164,22 @@ function AppShell() {
         />
       )}
 
-      {/* Menu discreto no canto superior direito para escolher a cor/tinta do site */}
-      {!isLoading && <ThemeMenu theme={theme} onChange={setTheme} />}
+      {/* No /admin mantém o seletor flutuante; nas páginas públicas ele vive no rodapé do caderno */}
+      {!isLoading && isAdminRoute && (
+        <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
+      )}
 
-      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-5 pt-4 pb-16 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
+      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-5 pt-4 pb-8 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
         {/* Borda expressionista de folha de animação/caderno contida dentro da aba */}
         <svg
           aria-hidden="true"
           viewBox="0 0 1000 1000"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-2.5 z-0 h-[calc(100%-20px)] w-[calc(100%-20px)] transition-transform duration-300 ease-out group-hover/sheet:scale-[0.996] group-hover/sheet:rotate-[-0.14deg] motion-reduce:transition-none motion-reduce:group-hover/sheet:scale-100 motion-reduce:group-hover/sheet:rotate-0 sm:inset-3.5 sm:h-[calc(100%-28px)] sm:w-[calc(100%-28px)]"
+          className={`pointer-events-none absolute inset-2.5 z-0 h-[calc(100%-20px)] w-[calc(100%-20px)] sm:inset-3.5 sm:h-[calc(100%-28px)] sm:w-[calc(100%-28px)] ${
+            shouldReduceEffects
+              ? ''
+              : 'transition-transform duration-300 ease-out group-hover/sheet:scale-[0.996] group-hover/sheet:rotate-[-0.14deg] motion-reduce:transition-none motion-reduce:group-hover/sheet:scale-100 motion-reduce:group-hover/sheet:rotate-0'
+          }`}
         >
           <defs>
             <filter
@@ -248,11 +269,15 @@ function AppShell() {
             <motion.div
               key={currentRoute}
               initial={
-                prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }
+                prefersReducedMotion || shouldReduceEffects
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: 6 }
               }
               animate={{ opacity: 1, y: 0 }}
               exit={
-                prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }
+                prefersReducedMotion || shouldReduceEffects
+                  ? { opacity: 0 }
+                  : { opacity: 0, y: -6 }
               }
               transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
               className="w-full"
@@ -287,6 +312,16 @@ function AppShell() {
             </motion.div>
           </AnimatePresence>
         </main>
+
+        {/* Rodapé discreto com miniplayer de vinil, botão de pausar efeitos e seletor de tema */}
+        {!isLoading && !isAdminRoute && (
+          <SiteFooter
+            theme={theme}
+            onThemeChange={setTheme}
+            currentRoute={currentRoute}
+            onNavigate={handleNavigate}
+          />
+        )}
       </div>
     </div>
   );

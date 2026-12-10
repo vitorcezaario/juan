@@ -23,10 +23,10 @@ import type {
 } from '../lib/portfolioData';
 import {
   getPreviewTrackKey,
-  stopPreviewAudio,
   usePreviewAudioState,
 } from '../lib/previewAudio';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 
 export interface BandDossierSlot {
   id: string;
@@ -60,6 +60,7 @@ interface BandDossierModalProps {
 export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   useBodyScrollLock(true);
   const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
   const audioState = usePreviewAudioState();
   const [zoomedPhoto, setZoomedPhoto] = useState<{
     src: string;
@@ -74,18 +75,11 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   const bandLinks = band.bandLinks ?? [];
 
   const isPreviewSpinning = Boolean(
-    !prefersReducedMotion &&
+    !shouldReduceEffects &&
       band.previewTrack &&
       audioState.activeKey === getPreviewTrackKey(band.previewTrack) &&
       audioState.status === 'playing',
   );
-
-  // Interrompe a prévia imediatamente quando a ficha for fechada/desmontada
-  useEffect(() => {
-    return () => {
-      stopPreviewAudio();
-    };
-  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

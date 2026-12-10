@@ -3,9 +3,9 @@ import {
   motion,
   useMotionTemplate,
   useMotionValue,
-  useReducedMotion,
   useSpring,
 } from 'motion/react';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 
 interface TactilePaperTiltProps {
   children: ReactNode;
@@ -25,8 +25,8 @@ const SPRING_CONFIG = {
 /**
  * Paralaxe física sutil para objetos de papel (fotos polaroid, capas de discos,
  * bilhetes assinados e moldura do mural). Usa apenas MotionValues + mola suave
- * (sem re-renders por pixel), respeita `prefers-reduced-motion` e desliga
- * automaticamente em telas de toque (`pointerType !== 'mouse'`).
+ * (sem re-renders por pixel), respeita `prefers-reduced-motion` e a pausa manual
+ * de efeitos no rodapé, e desliga automaticamente em telas de toque.
  */
 export function TactilePaperTilt({
   children,
@@ -34,7 +34,7 @@ export function TactilePaperTilt({
   maxTilt = 3.5,
   paperSheen = true,
 }: TactilePaperTiltProps) {
-  const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isHovering, setIsHovering] = useState(false);
 
@@ -50,7 +50,7 @@ export function TactilePaperTilt({
 
   const sheenBackground = useMotionTemplate`radial-gradient(circle at ${sheenX}% ${sheenY}%, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 64%)`;
 
-  if (prefersReducedMotion) {
+  if (shouldReduceEffects) {
     return <div className={className}>{children}</div>;
   }
 

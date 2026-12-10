@@ -20,12 +20,18 @@ export const SITE_THEMES: {
 interface ThemeMenuProps {
   theme: SiteTheme;
   onChange: (theme: SiteTheme) => void;
+  placement?: 'inline' | 'floating';
 }
 
-export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
+export function ThemeMenu({
+  theme,
+  onChange,
+  placement = 'floating',
+}: ThemeMenuProps) {
   const prefersReducedMotion = useReducedMotion();
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+  const isInline = placement === 'inline';
 
   const activeTheme =
     SITE_THEMES.find((item) => item.id === theme) ?? SITE_THEMES[0];
@@ -59,22 +65,31 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
   return (
     <div
       ref={containerRef}
-      className="fixed bottom-4 left-4 z-30 sm:top-6 sm:right-6 sm:bottom-auto sm:left-auto"
+      className={
+        isInline
+          ? 'relative shrink-0'
+          : 'fixed bottom-4 left-4 z-30 sm:top-6 sm:right-6 sm:bottom-auto sm:left-auto'
+      }
     >
-      {/* Botão discreto de círculo rabiscado: canto inferior esquerdo no mobile (sem cobrir o topo) e superior direito no desktop */}
       <button
         type="button"
         onClick={() => setIsOpen((open) => !open)}
         aria-expanded={isOpen}
         aria-haspopup="menu"
-        aria-label="Escolher cor do site"
-        title="Cor do site"
-        className="sketch-boil-hover inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 opacity-85 shadow-xs transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:bg-transparent sm:opacity-75 sm:shadow-none"
+        aria-label={`Escolher cor do site (atual: ${activeTheme.label})`}
+        title={`Tema: ${activeTheme.label}`}
+        className={
+          isInline
+            ? 'sketch-boil-hover inline-flex min-h-[40px] cursor-pointer items-center gap-2 px-2 py-1 text-xs whitespace-nowrap text-[var(--page-ink-soft)] transition-colors duration-150 hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]'
+            : 'sketch-boil-hover inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 opacity-85 shadow-xs transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:bg-transparent sm:opacity-75 sm:shadow-none'
+        }
       >
         <svg
           viewBox="0 0 28 28"
           aria-hidden="true"
-          className="sketch-boil-target h-6 w-6 overflow-visible"
+          className={`sketch-boil-target overflow-visible ${
+            isInline ? 'h-5 w-5 shrink-0' : 'h-6 w-6'
+          }`}
         >
           <path
             d="M 14.3 3.0 C 20.8 2.5, 25.4 7.5, 25.0 14.2 C 24.6 20.7, 19.8 25.3, 13.5 24.9 C 7.2 24.5, 2.8 19.6, 3.1 13.4 C 3.4 7.2, 8.1 3.4, 14.3 3.0 Z"
@@ -92,9 +107,14 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
             opacity="0.65"
           />
         </svg>
+        {isInline && (
+          <span className="font-sketch text-[15px] leading-none">
+            {activeTheme.label}
+          </span>
+        )}
       </button>
 
-      {/* Menu compacto desenhado à mão: abre para cima no mobile e para baixo no desktop */}
+      {/* Menu compacto desenhado à mão */}
       <AnimatePresence>
         {isOpen && (
           <motion.div
@@ -112,7 +132,11 @@ export function ThemeMenu({ theme, onChange }: ThemeMenuProps) {
                 : { opacity: 0, y: 4, scale: 0.97 }
             }
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="absolute bottom-12 left-0 w-40 origin-bottom-left sm:top-12 sm:right-0 sm:bottom-auto sm:left-auto sm:origin-top-right"
+            className={
+              isInline
+                ? 'absolute right-0 bottom-12 z-40 w-40 origin-bottom-right'
+                : 'absolute bottom-12 left-0 w-40 origin-bottom-left sm:top-12 sm:right-0 sm:bottom-auto sm:left-auto sm:origin-top-right'
+            }
           >
             <SketchBox
               variant="d"

@@ -62,7 +62,7 @@ function ensureAudioElement(): HTMLAudioElement | null {
   if (!audioEl) {
     const el = new Audio();
     el.preload = 'auto';
-    el.volume = 0.85;
+    el.volume = 0.72;
 
     el.addEventListener('loadedmetadata', () => {
       const dur =
