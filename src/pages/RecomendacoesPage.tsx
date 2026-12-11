@@ -295,7 +295,12 @@ export function RecomendacoesPage() {
                           );
                         }
                       }
-                      const hasPreview = Boolean(item.previewTrack);
+                      const hasPreview = Boolean(
+                        item.previewTrack &&
+                          (item.previewTrack.audioUrl ||
+                            item.previewTrack.embedUrl ||
+                            item.previewTrack.sourceUrl),
+                      );
                       const isDirectPreview = Boolean(
                         item.previewTrack &&
                           (item.previewTrack.provider === 'itunes' ||
@@ -346,7 +351,7 @@ export function RecomendacoesPage() {
                           {/* Área da capa + botão de abrir ficha + botão animado de Play/Pause como irmãos semânticos */}
                           <div
                             className={`relative aspect-square w-full ${
-                              isAlbum ? 'pr-4 sm:pr-5' : ''
+                              isAlbum && hasPreview ? 'pr-4 sm:pr-5' : ''
                             }`}
                           >
                             <button
@@ -359,7 +364,7 @@ export function RecomendacoesPage() {
                               }
                               className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
                             >
-                              {(isAlbum || hasPreview) && (
+                              {hasPreview && (
                                 <div
                                   aria-hidden="true"
                                   className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] -translate-y-1/2 transition-all duration-300 ease-out motion-reduce:transition-none ${
@@ -439,7 +444,7 @@ export function RecomendacoesPage() {
                             </button>
 
                             {/* Botão animado de Play/Pause fixado no canto inferior direito da capa */}
-                            {item.previewTrack && (
+                            {hasPreview && item.previewTrack && (
                               <div
                                 className={`absolute bottom-3.5 z-20 sm:bottom-4 ${
                                   isAlbum

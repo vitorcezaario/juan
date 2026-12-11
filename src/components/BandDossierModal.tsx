@@ -144,7 +144,13 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   const hasBothSections = discography.length > 0 && bandPhotos.length > 0;
 
   const isAlbum = band.category === 'album';
-  const showVinyl = isAlbum || Boolean(band.previewTrack);
+  const hasAudioPreview = Boolean(
+    band.previewTrack &&
+      (band.previewTrack.audioUrl ||
+        band.previewTrack.embedUrl ||
+        band.previewTrack.sourceUrl),
+  );
+  const showVinyl = hasAudioPreview;
   const primaryTitle = isAlbum ? band.album || band.artist : band.artist;
   const secondaryLine = isAlbum
     ? [band.artist, band.year].filter(Boolean).join(' · ')
@@ -233,7 +239,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           {/* Conteúdo rolável unificado */}
           <div className="flex-1 overflow-y-auto px-1.5 pr-3 sm:px-2 sm:pr-4">
             <div className="flex flex-col gap-6 pb-2">
-              {/* 1. Cabeçalho: capa (+ vinil quando for álbum ou houver prévia musical), identidade e links */}
+              {/* 1. Cabeçalho: capa (+ vinil apenas quando houver prévia de áudio cadastrada), identidade e links */}
               <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[185px_1fr] sm:gap-8">
                 <div className="relative mx-auto aspect-square w-full max-w-[165px] sm:max-w-[185px]">
                   {showVinyl && (
@@ -454,7 +460,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   <h3 className="font-sketch flex items-center gap-1.5 text-base text-[var(--page-ink)]">
                     <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
-                      {showVinyl
+                      {isAlbum || hasAudioPreview || discography.length > 0
                         ? `mídias · fotos e shows (${bandPhotos.length})`
                         : `galeria e mídias (${bandPhotos.length})`}
                     </span>
