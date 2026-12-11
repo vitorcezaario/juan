@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   SketchArrow,
   SketchBox,
-  SketchScribbleDot,
+  SketchPaginationDots,
   type SketchVariant,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
@@ -376,49 +376,47 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
         </p>
       )}
 
-      {/* Controles inferiores: bolinhas rabiscadas à mão (+ setas no mobile) */}
+      {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) */}
       {hasMultiple && (
-        <div className="flex items-center justify-center gap-4">
-          <button
-            type="button"
-            onClick={goPrev}
-            aria-label="Arte anterior"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-          >
-            <SketchArrow direction="left" />
-          </button>
+        <div className="flex flex-col items-center gap-1.5">
+          <div className="flex items-center justify-center gap-2 sm:gap-4">
+            <button
+              type="button"
+              onClick={goPrev}
+              aria-label="Arte anterior"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+            >
+              <SketchArrow direction="left" />
+            </button>
 
-          <div
-            role="tablist"
-            aria-label="Selecionar quadro do mural"
-            className="flex flex-wrap items-center justify-center gap-2.5"
-          >
-            {slots.map((slot, index) => {
-              const isActive = index === safeIndex;
-              return (
-                <button
-                  key={slot.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  aria-label={`Ir para arte ${index + 1}`}
-                  onClick={() => goTo(index)}
-                  className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-                >
-                  <SketchScribbleDot active={isActive} />
-                </button>
-              );
-            })}
+            <SketchPaginationDots
+              total={total}
+              activeIndex={safeIndex}
+              onSelect={goTo}
+              ariaLabel="Selecionar quadro do mural"
+              itemLabel="arte"
+              maxVisible={7}
+            />
+
+            <button
+              type="button"
+              onClick={goNext}
+              aria-label="Próxima arte"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+            >
+              <SketchArrow direction="right" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={goNext}
-            aria-label="Próxima arte"
-            className="inline-flex h-11 w-11 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-          >
-            <SketchArrow direction="right" />
-          </button>
+          {total > 7 && (
+            <span
+              aria-live="polite"
+              className="font-sketch text-[12px] tracking-[0.08em] text-[var(--page-ink-soft)] opacity-75"
+            >
+              {String(safeIndex + 1).padStart(2, '0')} /{' '}
+              {String(total).padStart(2, '0')}
+            </span>
+          )}
         </div>
       )}
 

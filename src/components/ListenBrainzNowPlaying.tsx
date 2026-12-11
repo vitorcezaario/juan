@@ -26,6 +26,52 @@ interface ListeningResponse {
 }
 
 const POLL_INTERVAL_MS = 45_000;
+const LAST_TRACK_STORAGE_KEY = 'fr0ggyart-lb-last-track';
+
+function readCachedClientTrack(
+  expectedUsername: string,
+): ListeningResponse | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_TRACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as ListeningResponse;
+    if (!parsed?.track?.title || !parsed.track.artist) return null;
+    if (
+      expectedUsername &&
+      parsed.username &&
+      parsed.username.toLowerCase() !== expectedUsername.toLowerCase()
+    ) {
+      return null;
+    }
+    return {
+      ...parsed,
+      track: {
+        ...parsed.track,
+        isNowPlaying: false,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedClientTrack(payload: ListeningResponse): void {
+  if (!payload.track?.title || !payload.track.artist) return;
+  try {
+    window.localStorage.setItem(
+      LAST_TRACK_STORAGE_KEY,
+      JSON.stringify({
+        ...payload,
+        track: {
+          ...payload.track,
+          isNowPlaying: false,
+        },
+      }),
+    );
+  } catch {
+    // Ignora caso localStorage esteja indisponível
+  }
+}
 
 function isSafeHttpUrl(url: string | null | undefined): url is string {
   if (!url) return false;
@@ -56,12 +102,12 @@ function formatRelativeTimePtBr(unixSeconds: number): string {
 export function ListenBrainzNowPlaying() {
   const { shouldReduceEffects } = useEffectsPreference();
   const initialSettings = getCachedListeningSettings();
+  const initialUsername = initialSettings?.listenbrainzUsername ?? '';
   const [settingsReady, setSettingsReady] = useState(initialSettings !== null);
-  const [configuredUsername, setConfiguredUsername] = useState(
-    initialSettings?.listenbrainzUsername ?? '',
+  const [configuredUsername, setConfiguredUsername] = useState(initialUsername);
+  const [data, setData] = useState<ListeningResponse | null>(() =>
+    readCachedClientTrack(initialUsername),
   );
-  const [data, setData] = useState<ListeningResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
   const [coverFailed, setCoverFailed] = useState(false);
 
   useEffect(() => {
@@ -80,8 +126,20 @@ export function ListenBrainzNowPlaying() {
   useEffect(() => {
     if (!settingsReady) return;
     let active = true;
-    setIsLoading(true);
-    setData(null);
+
+    // Se o usuário configurado mudou, descarta cache de outro perfil
+    const cached = readCachedClientTrack(configuredUsername);
+    setData((prev) => {
+      if (
+        prev?.track &&
+        (!configuredUsername ||
+          !prev.username ||
+          prev.username.toLowerCase() === configuredUsername.toLowerCase())
+      ) {
+        return prev;
+      }
+      return cached;
+    });
 
     const loadRecentTrack = async () => {
       try {
@@ -93,20 +151,19 @@ export function ListenBrainzNowPlaying() {
         const payload = (await response.json()) as ListeningResponse;
         if (!active) return;
 
-        setData(payload);
-        setCoverFailed(false);
+        if (payload.configured === false) {
+          setData(payload);
+          return;
+        }
+
+        // Só substitui o cartão quando receber uma faixa real — falhas temporárias mantêm a última música válida
+        if (payload.track?.title && payload.track.artist) {
+          writeCachedClientTrack(payload);
+          setData(payload);
+          setCoverFailed(false);
+        }
       } catch {
-        if (!active) return;
-        setData({
-          configured: Boolean(configuredUsername),
-          profileUrl: configuredUsername
-            ? `https://listenbrainz.org/user/${encodeURIComponent(configuredUsername)}/`
-            : undefined,
-          track: null,
-          error: 'indisponível agora',
-        });
-      } finally {
-        if (active) setIsLoading(false);
+        // Falha silenciosa: mantém a última música válida ou oculta o cartão sem mensagens de erro
       }
     };
 
@@ -132,26 +189,23 @@ export function ListenBrainzNowPlaying() {
     };
   }, [settingsReady, configuredUsername]);
 
-  // Oculta completamente o cartão enquanto nenhum usuário do ListenBrainz estiver configurado
-  if (
-    !settingsReady ||
-    (!configuredUsername && (isLoading || !data?.configured)) ||
-    (!isLoading && data?.configured === false)
-  ) {
+  const track = data?.track ?? null;
+
+  // Só exibe o cartão quando houver uma música real para mostrar (nunca mostra aviso genérico de visitar o ListenBrainz)
+  if (!settingsReady || data?.configured === false || !track) {
     return null;
   }
 
-  const track = data?.track ?? null;
-  const safeTrackUrl = isSafeHttpUrl(track?.trackUrl) ? track.trackUrl : null;
+  const safeTrackUrl = isSafeHttpUrl(track.trackUrl) ? track.trackUrl : null;
   const safeProfileUrl = isSafeHttpUrl(data?.profileUrl)
     ? data.profileUrl
     : null;
   const safeCardUrl = safeTrackUrl ?? safeProfileUrl;
   const safeCoverUrl =
-    !coverFailed && isSafeHttpUrl(track?.coverUrl) ? track.coverUrl : null;
+    !coverFailed && isSafeHttpUrl(track.coverUrl) ? track.coverUrl : null;
 
   const relativeTime =
-    track && !track.isNowPlaying && track.playedAtUnix
+    !track.isNowPlaying && track.playedAtUnix
       ? formatRelativeTimePtBr(track.playedAtUnix)
       : null;
 
@@ -162,7 +216,7 @@ export function ListenBrainzNowPlaying() {
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[28%] -translate-y-1/2 ${
-            track?.isNowPlaying && !shouldReduceEffects
+            track.isNowPlaying && !shouldReduceEffects
               ? 'animate-[spin_9s_linear_infinite] motion-reduce:animate-none'
               : ''
           }`}
@@ -180,7 +234,7 @@ export function ListenBrainzNowPlaying() {
             {safeCoverUrl ? (
               <img
                 src={safeCoverUrl}
-                alt={track ? `Capa de ${track.title}` : 'Capa do álbum'}
+                alt={`Capa de ${track.title}`}
                 loading="lazy"
                 decoding="async"
                 referrerPolicy="no-referrer"
@@ -198,7 +252,7 @@ export function ListenBrainzNowPlaying() {
       {/* Informações da música */}
       <div className="min-w-0 flex-1 text-left">
         <div className="flex items-center gap-1.5 text-[12px] text-[var(--page-ink-soft)] opacity-90">
-          {track?.isNowPlaying ? (
+          {track.isNowPlaying ? (
             <>
               <SketchEqualizer animated={!shouldReduceEffects} />
               <span className="text-[var(--page-accent)]">ouvindo agora</span>
@@ -211,37 +265,15 @@ export function ListenBrainzNowPlaying() {
           )}
         </div>
 
-        {isLoading ? (
-          <div className="mt-1.5 flex flex-col gap-1.5" aria-hidden="true">
-            <div className="h-3.5 w-3/4 rounded-full bg-[var(--page-ink)]/14" />
-            <div className="h-3 w-1/2 rounded-full bg-[var(--page-ink)]/10" />
-          </div>
-        ) : track ? (
-          <>
-            <p className="mt-0.5 truncate text-[16px] leading-snug text-[var(--page-ink)]">
-              {track.title}
-            </p>
-            <p className="truncate text-[13px] leading-snug text-[var(--page-ink-soft)] opacity-90">
-              {track.artist}
-            </p>
-          </>
-        ) : safeProfileUrl ? (
-          <>
-            <p className="mt-0.5 truncate text-[15px] leading-snug text-[var(--page-ink)]">
-              ver perfil no listenbrainz
-            </p>
-            <p className="truncate text-[12.5px] leading-snug text-[var(--page-ink-soft)] opacity-85">
-              abrir histórico recente
-            </p>
-          </>
-        ) : (
-          <p className="mt-0.5 text-[13.5px] leading-snug text-[var(--page-ink-soft)] opacity-80">
-            nenhuma faixa recente encontrada
-          </p>
-        )}
+        <p className="mt-0.5 truncate text-[16px] leading-snug text-[var(--page-ink)]">
+          {track.title}
+        </p>
+        <p className="truncate text-[13px] leading-snug text-[var(--page-ink-soft)] opacity-90">
+          {track.artist}
+        </p>
       </div>
 
-      {/* Seta sutil rabiscada quando houver link para a música ou perfil */}
+      {/* Seta sutil rabiscada quando houver link para a música */}
       {safeCardUrl && (
         <svg
           viewBox="0 0 20 20"

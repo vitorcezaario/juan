@@ -1,3 +1,5 @@
+import { getDb } from './db.ts';
+
 export interface ListeningTrackPayload {
   title: string;
   artist: string;
@@ -56,7 +58,8 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CACHE_TTL_MS = 25_000;
 const COVER_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const FETCH_TIMEOUT_MS = 6_000;
+const FETCH_TIMEOUT_MS = 8_000;
+const DB_CACHE_ROW_ID = 'listening_cache';
 
 const cachedResults = new Map<
   string,
@@ -67,6 +70,7 @@ const spotifyCoverCache = new Map<
   string,
   { expiresAt: number; coverUrl: string | null }
 >();
+let lastPersistedSignature = '';
 
 function setBoundedCacheEntry<K, V>(
   map: Map<K, V>,
@@ -245,9 +249,130 @@ async function fetchJsonWithTimeout<T>(url: string): Promise<{
       data = null;
     }
     return { ok: response.ok, status: response.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function fetchJsonWithRetry<T>(url: string): Promise<{
+  ok: boolean;
+  status: number;
+  data: T | null;
+}> {
+  const first = await fetchJsonWithTimeout<T>(url);
+  if (first.ok || first.status === 404 || first.status === 400) {
+    return first;
+  }
+  // Nova tentativa rápida em caso de oscilação momentânea do ListenBrainz
+  await new Promise((resolve) => setTimeout(resolve, 350));
+  return fetchJsonWithTimeout<T>(url);
+}
+
+function pickFirstValidListen(
+  listens: RawListenBrainzListen[] | undefined,
+): RawListenBrainzListen | undefined {
+  if (!Array.isArray(listens)) return undefined;
+  return listens.find((item) => {
+    const title =
+      typeof item?.track_metadata?.track_name === 'string'
+        ? item.track_metadata.track_name.trim()
+        : '';
+    const artist =
+      typeof item?.track_metadata?.artist_name === 'string'
+        ? item.track_metadata.artist_name.trim()
+        : '';
+    return Boolean(title && artist);
+  });
+}
+
+async function readPersistedFallback(
+  expectedUsernameLower: string,
+): Promise<ListeningApiResponse | null> {
+  try {
+    const db = await getDb();
+    const row = await db.queryOne<{ listenbrainz_username: string }>(
+      'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+      [DB_CACHE_ROW_ID],
+    );
+    if (!row?.listenbrainz_username) return null;
+    const parsed = JSON.parse(row.listenbrainz_username) as {
+      username?: string;
+      profileUrl?: string;
+      track?: ListeningTrackPayload | null;
+    };
+    if (
+      !parsed ||
+      typeof parsed.username !== 'string' ||
+      parsed.username.toLowerCase() !== expectedUsernameLower ||
+      !parsed.track?.title ||
+      !parsed.track?.artist
+    ) {
+      return null;
+    }
+    return {
+      configured: true,
+      username: parsed.username,
+      profileUrl: parsed.profileUrl,
+      track: {
+        ...parsed.track,
+        // Em fallback persistido nunca afirma "ouvindo agora"
+        isNowPlaying: false,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persistLastGoodTrack(data: ListeningApiResponse): Promise<void> {
+  if (!data.username || !data.track) return;
+  const signature = `${data.username.toLowerCase()}|${data.track.title}|${data.track.artist}|${data.track.playedAtUnix ?? ''}`;
+  if (signature === lastPersistedSignature) return;
+  try {
+    const db = await getDb();
+    const snapshot = JSON.stringify({
+      username: data.username,
+      profileUrl: data.profileUrl,
+      track: {
+        ...data.track,
+        isNowPlaying: false,
+      },
+    });
+    await db.execute(
+      `INSERT INTO fr0ggy_site_settings (id, listenbrainz_username, updated_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (id) DO UPDATE SET
+         listenbrainz_username = EXCLUDED.listenbrainz_username,
+         updated_at = EXCLUDED.updated_at`,
+      [DB_CACHE_ROW_ID, snapshot, Date.now()],
+    );
+    lastPersistedSignature = signature;
+  } catch {
+    // Nunca quebra a resposta se o cache persistente falhar
+  }
+}
+
+async function getStaleOrPersistedFallback(
+  cacheKey: string,
+): Promise<ListeningApiResponse | null> {
+  const inMemory = lastGoodResults.get(cacheKey);
+  if (inMemory?.track) {
+    return {
+      ...inMemory,
+      track: {
+        ...inMemory.track,
+        isNowPlaying: false,
+      },
+    };
+  }
+  const persisted = await readPersistedFallback(cacheKey);
+  if (persisted?.track) {
+    setBoundedCacheEntry(lastGoodResults, cacheKey, persisted, 50);
+    return persisted;
+  }
+  return null;
 }
 
 export async function fetchLatestListenBrainzTrack(
@@ -295,8 +420,8 @@ export async function fetchLatestListenBrainzTrack(
       fetchJsonWithTimeout<RawListenBrainzPayload>(
         `${LISTENBRAINZ_API_BASE}/${encodedUser}/playing-now`,
       ),
-      fetchJsonWithTimeout<RawListenBrainzPayload>(
-        `${LISTENBRAINZ_API_BASE}/${encodedUser}/listens?count=1`,
+      fetchJsonWithRetry<RawListenBrainzPayload>(
+        `${LISTENBRAINZ_API_BASE}/${encodedUser}/listens?count=3`,
       ),
     ]);
 
@@ -314,7 +439,7 @@ export async function fetchLatestListenBrainzTrack(
     }
 
     if (recentRes.status === 429 || playingNowRes.status === 429) {
-      const stale = lastGoodResults.get(cacheKey);
+      const stale = await getStaleOrPersistedFallback(cacheKey);
       if (stale) {
         return { status: 200, body: stale };
       }
@@ -332,7 +457,7 @@ export async function fetchLatestListenBrainzTrack(
     }
 
     if (!recentRes.ok && !playingNowRes.ok) {
-      const stale = lastGoodResults.get(cacheKey);
+      const stale = await getStaleOrPersistedFallback(cacheKey);
       if (stale) {
         return { status: 200, body: stale };
       }
@@ -349,16 +474,20 @@ export async function fetchLatestListenBrainzTrack(
     }
 
     const playingNowListen = playingNowRes.ok
-      ? playingNowRes.data?.payload?.listens?.[0]
+      ? pickFirstValidListen(playingNowRes.data?.payload?.listens)
       : undefined;
     const recentListen = recentRes.ok
-      ? recentRes.data?.payload?.listens?.[0]
+      ? pickFirstValidListen(recentRes.data?.payload?.listens)
       : undefined;
 
     const chosen = playingNowListen ?? recentListen;
     const isNowPlaying = Boolean(playingNowListen);
 
     if (!chosen || !chosen.track_metadata) {
+      const stale = await getStaleOrPersistedFallback(cacheKey);
+      if (stale) {
+        return { status: 200, body: stale };
+      }
       const emptyData: ListeningApiResponse = {
         configured: true,
         username,
@@ -439,11 +568,12 @@ export async function fetchLatestListenBrainzTrack(
     );
     if (data.track) {
       setBoundedCacheEntry(lastGoodResults, cacheKey, data, 50);
+      void persistLastGoodTrack(data);
     }
 
     return { status: 200, body: data };
   } catch {
-    const stale = lastGoodResults.get(cacheKey);
+    const stale = await getStaleOrPersistedFallback(cacheKey);
     if (stale) {
       return { status: 200, body: stale };
     }

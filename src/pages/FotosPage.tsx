@@ -4,7 +4,7 @@ import {
   SketchArrow,
   SketchBox,
   SketchDivider,
-  SketchScribbleDot,
+  SketchPaginationDots,
 } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { TactilePaperTilt } from '../components/TactilePaperTilt';
@@ -444,44 +444,32 @@ export function FotosPage() {
               </div>
 
               {total > 1 && (
-                <div className="flex items-center justify-center gap-3">
+                <div className="flex items-center justify-center gap-2 sm:gap-3">
                   <button
                     type="button"
                     onClick={goPrev}
                     aria-label="Foto anterior"
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
                   >
                     <SketchArrow direction="left" />
                   </button>
 
-                  <div
-                    role="tablist"
-                    aria-label="Selecionar foto"
-                    className="flex flex-wrap items-center justify-center gap-1.5 rounded-full bg-[var(--page-surface)]/85 px-2.5 py-1"
-                  >
-                    {photos.map((photo, index) => {
-                      const isActive = index === safeSelectedIndex;
-                      return (
-                        <button
-                          key={photo.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          aria-label={`Ir para foto ${index + 1}`}
-                          onClick={() => goTo(index)}
-                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-transform duration-150 hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-                        >
-                          <SketchScribbleDot active={isActive} />
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <SketchPaginationDots
+                    total={total}
+                    activeIndex={safeSelectedIndex}
+                    onSelect={goTo}
+                    ariaLabel="Selecionar foto"
+                    itemLabel="foto"
+                    maxVisible={7}
+                    className="rounded-full bg-[var(--page-surface)]/85 px-2.5 py-1"
+                    buttonClassName="h-7 w-7 sm:h-8 sm:w-8"
+                  />
 
                   <button
                     type="button"
                     onClick={goNext}
                     aria-label="Próxima foto"
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
                   >
                     <SketchArrow direction="right" />
                   </button>

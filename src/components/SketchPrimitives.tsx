@@ -462,3 +462,87 @@ export function SketchScribbleDot({ active }: { active: boolean }) {
     </svg>
   );
 }
+
+interface SketchPaginationDotsProps {
+  total: number;
+  activeIndex: number;
+  onSelect: (index: number) => void;
+  ariaLabel: string;
+  itemLabel: string;
+  /** Máximo de bolinhas exibidas simultaneamente em janela deslizante */
+  maxVisible?: number;
+  className?: string;
+  buttonClassName?: string;
+}
+
+/**
+ * Paginação em bolinhas rabiscadas com janela deslizante.
+ * Mantém no máximo `maxVisible` pontos em uma única linha e reduz levemente
+ * os pontos das extremidades quando há mais itens fora da janela.
+ */
+export function SketchPaginationDots({
+  total,
+  activeIndex,
+  onSelect,
+  ariaLabel,
+  itemLabel,
+  maxVisible = 7,
+  className = '',
+  buttonClassName = 'h-7 w-7 sm:h-8 sm:w-8',
+}: SketchPaginationDotsProps) {
+  if (total <= 1) return null;
+
+  const safeActive = Math.max(0, Math.min(activeIndex, total - 1));
+  const windowSize = Math.min(total, Math.max(3, maxVisible));
+  const half = Math.floor(windowSize / 2);
+  const start = Math.max(0, Math.min(safeActive - half, total - windowSize));
+  const end = start + windowSize - 1;
+  const hasOverflowLeft = start > 0;
+  const hasOverflowRight = end < total - 1;
+
+  const indices: number[] = [];
+  for (let i = start; i <= end; i += 1) {
+    indices.push(i);
+  }
+
+  return (
+    <div
+      role="tablist"
+      aria-label={ariaLabel}
+      className={`flex flex-nowrap items-center justify-center gap-1 sm:gap-1.5 ${className}`}
+    >
+      {indices.map((index) => {
+        const isActive = index === safeActive;
+
+        let edgeVisualClass = 'scale-100 opacity-100';
+        if (!isActive) {
+          if (
+            (hasOverflowLeft && index === start) ||
+            (hasOverflowRight && index === end)
+          ) {
+            edgeVisualClass = 'scale-[0.58] opacity-55';
+          } else if (
+            (hasOverflowLeft && index === start + 1) ||
+            (hasOverflowRight && index === end - 1)
+          ) {
+            edgeVisualClass = 'scale-[0.82] opacity-80';
+          }
+        }
+
+        return (
+          <button
+            key={index}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            aria-label={`Ir para ${itemLabel} ${index + 1} de ${total}`}
+            onClick={() => onSelect(index)}
+            className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-200 ease-out hover:scale-110 hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${buttonClassName} ${edgeVisualClass}`}
+          >
+            <SketchScribbleDot active={isActive} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
