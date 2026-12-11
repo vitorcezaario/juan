@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { LoadingScreen } from './components/LoadingScreen';
 import { CornerAdminFace } from './components/CornerAdminFace';
 import { FilmScratchOverlay } from './components/FilmScratchOverlay';
+import { NotebookFrame } from './components/NotebookFrame';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
@@ -297,84 +298,15 @@ function AppShell() {
         <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
       )}
 
-      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
-        {/* Borda expressionista de folha de animação/caderno (exibida em tablet/desktop para manter o mobile limpo e aberto) */}
-        <svg
-          aria-hidden="true"
-          viewBox="5 5 990 990"
-          preserveAspectRatio="none"
-          className={`pointer-events-none absolute inset-3.5 z-0 hidden h-[calc(100%-28px)] w-[calc(100%-28px)] overflow-visible sm:block ${
-            shouldReduceEffects
-              ? ''
-              : 'transition-transform duration-300 ease-out group-hover/sheet:scale-[0.996] group-hover/sheet:rotate-[-0.14deg] motion-reduce:transition-none motion-reduce:group-hover/sheet:scale-100 motion-reduce:group-hover/sheet:rotate-0'
-          }`}
-        >
-          <defs>
-            <filter
-              id="notebook-sketch-border-filter"
-              x="-2%"
-              y="-2%"
-              width="104%"
-              height="104%"
-            >
-              <feTurbulence
-                type="fractalNoise"
-                baseFrequency="0.016 0.022"
-                numOctaves="3"
-                seed="11"
-                result="paperNoise"
-              />
-              <feDisplacementMap
-                in="SourceGraphic"
-                in2="paperNoise"
-                scale="4.6"
-                xChannelSelector="R"
-                yChannelSelector="G"
-              />
-            </filter>
-          </defs>
-
-          <g filter="url(#notebook-sketch-border-filter)">
-            {/* Traço principal denso em nanquim irregular */}
-            <path
-              d="M 8 11 C 235 4, 505 15, 765 6 C 875 4, 955 11, 991 9 C 996 245, 986 520, 994 780 C 995 890, 988 955, 991 991 C 745 996, 485 986, 230 994 C 125 995, 48 989, 9 991 C 4 745, 14 490, 6 230 C 5 125, 11 52, 8 11 Z"
-              fill="none"
-              stroke="var(--page-ink)"
-              strokeWidth="2.35"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0.82"
-            />
-            {/* Segunda passada nervosa de esboço */}
-            <path
-              d="M 14 16 C 280 12, 540 19, 815 13 C 905 11, 962 16, 985 15 C 989 275, 982 545, 987 805 C 989 905, 983 960, 985 985 C 725 990, 465 982, 205 987 C 110 989, 44 984, 15 985 C 11 720, 18 465, 13 210 C 11 115, 16 55, 14 16 Z"
-              fill="none"
-              stroke="var(--page-ink-soft)"
-              strokeWidth="1.15"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0.34"
-            />
-            {/* Traços sutis de hachura nos cantos livres da folha */}
-            <path
-              d="M 958 10 L 990 42 M 972 10 L 990 28 M 10 958 L 42 990 M 10 972 L 28 990 M 958 990 L 990 958 M 972 990 L 990 972"
-              fill="none"
-              stroke="var(--page-ink)"
-              strokeWidth="1.2"
-              strokeLinecap="round"
-              vectorEffect="non-scaling-stroke"
-              opacity="0.32"
-            />
-          </g>
-        </svg>
+      <div className="paper-sheet-grain relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-12 sm:pt-9 sm:pb-9">
+        {/* Borda animada de folha de caderno em 4 arestas de espessura fixa (nunca sobrepõe as abas em páginas altas) */}
+        <NotebookFrame animated={!prefersReducedMotion && !shouldReduceEffects} />
 
         {/* Marca sutil de registro de folha de animação 2D no canto inferior esquerdo */}
-        <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
+        <CornerRegistrationMark className="bottom-7 left-7" />
 
         {!isStudioOpen && (
-          <header className="relative z-10 w-full max-w-[900px] pt-10 sm:pt-0">
+          <header className="relative z-10 w-full max-w-[900px] pt-10 sm:px-14 sm:pt-0">
             <SiteNav
               currentRoute={currentRoute}
               onNavigate={handleNavigate}

@@ -68,7 +68,7 @@ export function ThemeMenu({
       className={
         isInline
           ? 'relative shrink-0'
-          : 'absolute top-2 right-3 z-30 sm:fixed sm:top-6 sm:right-6'
+          : 'absolute top-2 right-3 z-30 sm:fixed sm:top-9 sm:right-9'
       }
     >
       <button

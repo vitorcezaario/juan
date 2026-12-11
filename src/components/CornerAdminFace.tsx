@@ -84,7 +84,7 @@ export function CornerAdminFace({ theme, onOpenAdmin }: CornerAdminFaceProps) {
   const [r, g, b] = THEME_INK_RGB[theme];
 
   return (
-    <div className="absolute top-2 left-3 z-30 sm:top-7 sm:left-8">
+    <div className="absolute top-2 left-3 z-30 sm:top-9 sm:left-9">
       <button
         type="button"
         onClick={handleClick}

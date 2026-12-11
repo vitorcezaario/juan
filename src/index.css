@@ -161,6 +161,63 @@ body {
   filter: drop-shadow(0 0 7px var(--page-accent-soft));
 }
 
+/* Sangramento orgânico de tinta fresca absorvendo no papel ao passar o mouse */
+.wet-ink-bleed {
+  background:
+    radial-gradient(62% 58% at 18% 20%, var(--page-accent-soft) 0%, transparent 72%),
+    radial-gradient(58% 62% at 84% 82%, var(--page-accent-soft) 0%, transparent 74%),
+    radial-gradient(70% 65% at 78% 18%, var(--page-wash) 0%, transparent 70%);
+  transform: scale(0.96);
+  opacity: 0;
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.group:hover .wet-ink-bleed,
+.group:focus-visible .wet-ink-bleed {
+  transform: scale(1.015);
+  opacity: 0.95;
+}
+
+/* Brilho úmido oblíquo de tinta fresca deslizando suavemente sobre a imagem no hover */
+.wet-ink-sheen {
+  background: linear-gradient(
+    118deg,
+    transparent 24%,
+    rgba(255, 255, 255, 0.14) 44%,
+    var(--page-accent-soft) 51%,
+    rgba(255, 255, 255, 0.08) 58%,
+    transparent 76%
+  );
+  mix-blend-mode: soft-light;
+  opacity: 0;
+  transform: translate3d(-32%, -10%, 0);
+  transition:
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.group:hover .wet-ink-sheen,
+.group:focus-visible .wet-ink-sheen {
+  opacity: 0.9;
+  transform: translate3d(26%, 8%, 0);
+}
+
+/* Véu translúcido de tinta fresca absorvendo na revelação inicial */
+.wet-ink-wash-veil {
+  background:
+    radial-gradient(75% 75% at 22% 24%, var(--page-accent-soft) 0%, transparent 68%),
+    radial-gradient(70% 70% at 80% 78%, var(--page-wash) 0%, transparent 70%);
+  mix-blend-mode: multiply;
+}
+
+:root[data-theme='escuro'] .wet-ink-wash-veil {
+  mix-blend-mode: screen;
+}
+
 /* Brilho sutil diagonal na faixa escura do vinil desenhado */
 .drawn-vinyl-sheen {
   background: linear-gradient(
@@ -198,6 +255,41 @@ body {
 .sketch-boil-hover:hover .sketch-boil-target,
 .sketch-boil-hover:focus-visible .sketch-boil-target {
   animation: sketch-line-boil 0.42s steps(1, end) infinite;
+}
+
+/* Respiração sutil de nanquim artesanal (line-boil contido em <0.7px) na borda da folha */
+@keyframes notebook-frame-boil-a {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0);
+  }
+  33% {
+    transform: translate3d(0.35px, -0.45px, 0);
+  }
+  66% {
+    transform: translate3d(-0.35px, 0.4px, 0);
+  }
+}
+
+@keyframes notebook-frame-boil-b {
+  0%, 100% {
+    transform: translate3d(0px, 0px, 0);
+  }
+  33% {
+    transform: translate3d(-0.4px, 0.35px, 0);
+  }
+  66% {
+    transform: translate3d(0.4px, -0.35px, 0);
+  }
+}
+
+.notebook-frame-live {
+  animation: notebook-frame-boil-a 1.15s steps(1, end) infinite;
+  will-change: transform;
+}
+
+.notebook-frame-live-alt {
+  animation: notebook-frame-boil-b 1.35s steps(1, end) infinite;
+  will-change: transform;
 }
 
 /* Extrai o traço de tinta removendo o fundo da foto na tela de carregamento */
@@ -506,7 +598,9 @@ body {
   .film-dust-layer-a,
   .film-dust-layer-b,
   .sketch-boil-hover:hover .sketch-boil-target,
-  .sketch-boil-hover:focus-visible .sketch-boil-target {
+  .sketch-boil-hover:focus-visible .sketch-boil-target,
+  .notebook-frame-live,
+  .notebook-frame-live-alt {
     animation: none;
   }
 
@@ -521,5 +615,17 @@ body {
 
   .film-dust-layer-b {
     opacity: 0.08;
+  }
+
+  .wet-ink-bleed,
+  .wet-ink-sheen {
+    transition: none;
+    transform: none;
+  }
+
+  .group:hover .wet-ink-sheen,
+  .group:focus-visible .wet-ink-sheen {
+    opacity: 0;
+    transform: none;
   }
 }

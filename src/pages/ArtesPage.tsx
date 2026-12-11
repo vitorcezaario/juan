@@ -9,6 +9,7 @@ import {
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import { useAdminAuth } from '../contexts/AdminAuthContext';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
   getCachedPublishedArtworks,
@@ -122,6 +123,8 @@ function getAdaptiveMuralFrame(
 
 export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
+  const reduceMotion = Boolean(prefersReducedMotion || shouldReduceEffects);
   const { isAdmin } = useAdminAuth();
   const [artworks, setArtworks] = useState<ArtworkRecord[]>(
     getCachedPublishedArtworks,
@@ -312,39 +315,93 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
                 activeSlot.imageSrc ? 'p-2.5 sm:p-5' : 'p-4 sm:p-7'
               }`}
             >
-              <AnimatePresence mode="wait" initial={false} custom={direction}>
+              <AnimatePresence mode="wait" custom={direction}>
                 <motion.div
                   key={activeSlot.id}
                   custom={direction}
                   initial={
-                    prefersReducedMotion
+                    reduceMotion
                       ? { opacity: 0 }
-                      : { opacity: 0, x: direction * 24, rotate: direction * 0.6 }
+                      : {
+                          opacity: 0,
+                          x: direction * 18,
+                          scale: 0.99,
+                          rotate: direction * 0.45,
+                          filter:
+                            'brightness(1.06) contrast(0.91) saturate(0.88) blur(2.2px)',
+                        }
                   }
-                  animate={{ opacity: 1, x: 0, rotate: 0 }}
+                  animate={
+                    reduceMotion
+                      ? { opacity: 1 }
+                      : {
+                          opacity: 1,
+                          x: 0,
+                          scale: 1,
+                          rotate: 0,
+                          filter:
+                            'brightness(1) contrast(1) saturate(1) blur(0px)',
+                        }
+                  }
                   exit={
-                    prefersReducedMotion
+                    reduceMotion
                       ? { opacity: 0 }
-                      : { opacity: 0, x: direction * -24, rotate: direction * -0.6 }
+                      : {
+                          opacity: 0,
+                          x: direction * -18,
+                          scale: 0.992,
+                          rotate: direction * -0.45,
+                          filter: 'contrast(0.94) blur(1.4px)',
+                        }
                   }
-                  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-                  className={`flex h-full w-full items-center justify-center ${
+                  transition={
+                    reduceMotion
+                      ? { duration: 0.14 }
+                      : {
+                          duration: 0.34,
+                          ease: [0.22, 1, 0.36, 1],
+                          filter: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+                        }
+                  }
+                  className={`relative flex h-full w-full items-center justify-center overflow-hidden ${
                     activeSlot.imageSrc ? '' : 'bg-[var(--page-surface-inner)]/55'
                   }`}
                 >
                   {activeSlot.imageSrc ? (
-                    <GalleryArtworkImage
-                      src={activeSlot.imageSrc}
-                      alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
-                      width={activeDims.width}
-                      height={activeDims.height}
-                      priority
-                      sizes={frameLayout.sizes}
-                      onDimensionsLoaded={(dims) =>
-                        handleDimensionsLoaded(activeSlot.id, dims)
-                      }
-                      className="h-full w-full object-contain"
-                    />
+                    <>
+                      <GalleryArtworkImage
+                        src={activeSlot.imageSrc}
+                        alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
+                        width={activeDims.width}
+                        height={activeDims.height}
+                        priority
+                        sizes={frameLayout.sizes}
+                        onDimensionsLoaded={(dims) =>
+                          handleDimensionsLoaded(activeSlot.id, dims)
+                        }
+                        className="h-full w-full object-contain transition-[transform,filter] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.014] group-hover:contrast-[1.03] motion-reduce:transform-none"
+                      />
+                      {/* Brilho sutil de tinta fresca deslizando no hover */}
+                      {!reduceMotion && (
+                        <span
+                          aria-hidden="true"
+                          className="wet-ink-sheen pointer-events-none absolute inset-0"
+                        />
+                      )}
+                      {/* Véu de tinta fresca absorvendo suavemente na revelação da arte */}
+                      {!reduceMotion && (
+                        <motion.span
+                          aria-hidden="true"
+                          initial={{ opacity: 0.42, scale: 0.97 }}
+                          animate={{ opacity: 0, scale: 1.03 }}
+                          transition={{
+                            duration: 0.5,
+                            ease: [0.22, 1, 0.36, 1],
+                          }}
+                          className="wet-ink-wash-veil pointer-events-none absolute inset-0"
+                        />
+                      )}
+                    </>
                   ) : (
                     <div className="h-full w-full" />
                   )}
@@ -369,11 +426,23 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       </div>
 
       {/* Título opcional discreto quando preenchido pelo artista */}
-      {activeSlot.title && (
-        <p className="font-sketch text-[15px] text-[var(--page-ink-soft)]">
-          {activeSlot.title}
-        </p>
-      )}
+      <AnimatePresence mode="wait">
+        {activeSlot.title && (
+          <motion.p
+            key={`title-${activeSlot.id}`}
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{
+              duration: reduceMotion ? 0.12 : 0.24,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="font-sketch text-[15px] text-[var(--page-ink-soft)]"
+          >
+            {activeSlot.title}
+          </motion.p>
+        )}
+      </AnimatePresence>
 
       {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) */}
       {hasMultiple && (

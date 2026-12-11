@@ -176,29 +176,52 @@ export function FotosPage() {
                           ? '(max-width: 640px) 92vw, 560px'
                           : '(max-width: 640px) 92vw, 460px'
                       }
-                      className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
+                      className="h-full w-full object-cover transition-[transform,filter] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.032] group-hover:contrast-[1.03] group-hover:saturate-[1.05] motion-reduce:transform-none"
                     />
+
+                    {/* Brilho úmido suave de tinta fresca deslizando no hover */}
+                    {!reduceMotion && (
+                      <span
+                        aria-hidden="true"
+                        className="wet-ink-sheen pointer-events-none absolute inset-0"
+                      />
+                    )}
+
+                    {/* Véu de tinta fresca absorvendo suavemente na revelação inicial */}
+                    {!reduceMotion && (
+                      <motion.span
+                        aria-hidden="true"
+                        initial={{ opacity: 0.36, scale: 0.98 }}
+                        animate={{ opacity: 0, scale: 1.03 }}
+                        transition={{
+                          duration: 0.52,
+                          delay: Math.min(index, 6) * 0.055,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
+                        className="wet-ink-wash-veil pointer-events-none absolute inset-0"
+                      />
+                    )}
 
                     {/* Indicação discreta de ampliação ao passar o mouse ou focar */}
                     <span
                       aria-hidden="true"
-                      className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0d0c0c]/72 text-[#f4efe6] opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                      className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex h-8 w-8 scale-95 items-center justify-center rounded-full bg-[#0d0c0c]/74 text-[#f4efe6] opacity-0 backdrop-blur-[2px] transition-[opacity,transform] duration-200 ease-out group-hover:scale-100 group-hover:opacity-100 group-focus-visible:scale-100 group-focus-visible:opacity-100"
                     >
                       <Maximize2 className="h-3.5 w-3.5" />
                     </span>
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
-                    <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75 tabular-nums">
+                    <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75 tabular-nums transition-colors duration-200 group-hover:text-[var(--page-ink)] group-hover:opacity-100">
                       {frameNumber}
                     </span>
 
                     {photo.caption ? (
-                      <span className="font-sketch truncate text-[14px] text-[var(--page-ink)]">
+                      <span className="font-sketch truncate text-[14px] text-[var(--page-ink)] transition-colors duration-200 group-hover:text-[var(--page-ink)]">
                         {photo.caption}
                       </span>
                     ) : (
-                      <div className="w-14 opacity-45">
+                      <div className="w-14 opacity-45 transition-opacity duration-200 group-hover:opacity-75">
                         <SketchDivider
                           orientation="horizontal"
                           variant={photo.variant === 'd' ? 'c' : photo.variant}

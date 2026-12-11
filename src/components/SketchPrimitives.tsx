@@ -83,15 +83,15 @@ export function SketchBox({
       {crosshatchShadow && (
         <div
           aria-hidden="true"
-          className="sketch-crosshatch pointer-events-none absolute inset-0 -z-10 translate-x-[7px] translate-y-[7px] opacity-80 transition-transform duration-200 ease-out group-hover:translate-x-[9px] group-hover:translate-y-[9px] motion-reduce:transition-none"
+          className="sketch-crosshatch pointer-events-none absolute inset-0 -z-10 translate-x-[7px] translate-y-[7px] opacity-80 transition-[transform,opacity] duration-250 ease-out group-hover:translate-x-[9px] group-hover:translate-y-[9px] group-hover:opacity-95 group-focus-visible:translate-x-[9px] group-focus-visible:translate-y-[9px] motion-reduce:transition-none"
         />
       )}
 
-      {/* Sangramento sutil de tinta (rosa/carmesim) nas bordas ao interagir */}
+      {/* Sangramento orgânico de tinta fresca nas bordas ao interagir */}
       {bleedHover && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-1.5 -z-20 rounded-[2px] bg-[var(--page-accent-soft)] opacity-0 blur-[8px] transition-opacity duration-200 group-hover:opacity-100"
+          className="wet-ink-bleed pointer-events-none absolute -inset-2 -z-20 rounded-[3px] blur-[9px]"
         />
       )}
 
@@ -200,7 +200,7 @@ function PhotoCornerMark({ className }: { className: string }) {
     <svg
       viewBox="0 0 22 22"
       aria-hidden="true"
-      className={`pointer-events-none absolute z-20 h-4 w-4 opacity-45 ${className}`}
+      className={`pointer-events-none absolute z-20 h-4 w-4 opacity-45 transition-opacity duration-200 group-hover:opacity-75 group-focus-visible:opacity-75 ${className}`}
       fill="none"
     >
       <path
