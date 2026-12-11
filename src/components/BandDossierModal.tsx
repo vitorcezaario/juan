@@ -50,6 +50,7 @@ export interface BandDossierSlot {
   discography?: RecommendationRecord['discography'];
   previewTrack?: RecommendationRecord['previewTrack'];
   rating?: number;
+  featured?: boolean;
 }
 
 interface BandDossierModalProps {

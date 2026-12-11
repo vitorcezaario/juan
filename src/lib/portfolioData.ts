@@ -152,6 +152,7 @@ export interface RecommendationRecord {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
+  featured?: boolean;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -1160,6 +1161,7 @@ export interface RecommendationInput {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
+  featured?: boolean;
 }
 
 function sanitizeRecommendationCategory(
@@ -1232,6 +1234,7 @@ function buildRecommendationFields(input: RecommendationInput) {
     variant: sanitizeVariant(input.variant),
     sortOrder: clampSortOrder(input.sortOrder),
     published: Boolean(input.published),
+    featured: Boolean(input.featured),
   };
 }
 
@@ -1347,8 +1350,20 @@ export async function deleteRecommendation(
 }
 
 // ============================================================================
-// Ações rápidas de curadoria (reordenar e publicar/ocultar)
+// Ações rápidas de curadoria (reordenar, publicar/ocultar e destacar)
 // ============================================================================
+export async function toggleRecommendationFeatured(
+  id: string,
+  featured: boolean,
+): Promise<void> {
+  await apiFetch(`/api/recommendations/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { featured },
+  });
+  invalidatePublicTopicCache('recommendations');
+}
+
 export async function togglePublished(
   collectionName: PortfolioCollectionName,
   id: string,

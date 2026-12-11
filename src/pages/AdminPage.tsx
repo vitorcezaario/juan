@@ -22,6 +22,7 @@ import {
   Music2,
   Pencil,
   Plus,
+  Search,
   ShieldCheck,
   Star,
   Trash2,
@@ -47,6 +48,7 @@ import {
   swapItemsOrder,
   toggleGuestbookEntryPublished,
   togglePublished,
+  toggleRecommendationFeatured,
   updateArtwork,
   updatePhoto,
   updateRecommendation,
@@ -94,6 +96,34 @@ type AdminTab = PortfolioCollectionName | 'guestbook' | 'about';
 type AdminRecord = ArtworkRecord | PhotoRecord | RecommendationRecord;
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
+const ADMIN_RECOMMENDATIONS_PER_PAGE = 10;
+
+function normalizeAdminSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function buildAdminPageNumbers(
+  current: number,
+  total: number,
+): Array<number | 'ellipsis'> {
+  if (total <= 6) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  const pages: Array<number | 'ellipsis'> = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push('ellipsis');
+  for (let p = start; p <= end; p += 1) {
+    pages.push(p);
+  }
+  if (end < total - 1) pages.push('ellipsis');
+  pages.push(total);
+  return pages;
+}
 
 const SECTION_TABS: {
   id: AdminTab;
@@ -186,6 +216,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('artworks');
   const [recSubTab, setRecSubTab] =
     useState<RecommendationCategory>('artist');
+  const [adminRecSearch, setAdminRecSearch] = useState('');
+  const [adminRecPage, setAdminRecPage] = useState(1);
+  const adminListTopRef = useRef<HTMLDivElement | null>(null);
   const [showListeningConfig, setShowListeningConfig] = useState(false);
   const [showSecurityPanel, setShowSecurityPanel] = useState(false);
 
@@ -322,6 +355,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
 
   const [variant, setVariant] = useState<SketchVariant>('a');
   const [published, setPublished] = useState(true);
+  const [featured, setFeatured] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [simpleSubUploading, setSimpleSubUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
@@ -414,6 +448,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlbumMediaSyncHint(null);
     setVariant('a');
     setPublished(true);
+    setFeatured(false);
     setSimpleSubUploading(false);
     setFormError(null);
     setUploadProgress(null);
@@ -481,6 +516,91 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       return cat === recSubTab;
     });
   }, [activeTab, currentCollectionItems, recSubTab, recommendations]);
+
+  const normalizedAdminRecSearch = useMemo(
+    () => normalizeAdminSearch(adminRecSearch),
+    [adminRecSearch],
+  );
+
+  const isFilteringAdminRecs =
+    activeTab === 'recommendations' && Boolean(normalizedAdminRecSearch);
+
+  const filteredDisplayedItems = useMemo<AdminRecord[]>(() => {
+    if (!isFilteringAdminRecs) return displayedItems;
+    return displayedItems.filter((entry) => {
+      const rec = entry as RecommendationRecord;
+      const fields = [
+        rec.artist,
+        rec.album,
+        rec.city,
+        rec.year,
+        rec.members,
+        rec.note,
+      ];
+      return fields.some(
+        (field) =>
+          field &&
+          normalizeAdminSearch(field).includes(normalizedAdminRecSearch),
+      );
+    });
+  }, [displayedItems, isFilteringAdminRecs, normalizedAdminRecSearch]);
+
+  const adminRecTotalPages =
+    activeTab === 'recommendations'
+      ? Math.max(
+          1,
+          Math.ceil(
+            filteredDisplayedItems.length / ADMIN_RECOMMENDATIONS_PER_PAGE,
+          ),
+        )
+      : 1;
+
+  const safeAdminRecPage =
+    activeTab === 'recommendations'
+      ? Math.min(adminRecPage, adminRecTotalPages)
+      : 1;
+
+  const adminRecPageStart =
+    activeTab === 'recommendations'
+      ? (safeAdminRecPage - 1) * ADMIN_RECOMMENDATIONS_PER_PAGE
+      : 0;
+
+  const visibleListItems = useMemo<AdminRecord[]>(() => {
+    if (activeTab !== 'recommendations') return displayedItems;
+    return filteredDisplayedItems.slice(
+      adminRecPageStart,
+      adminRecPageStart + ADMIN_RECOMMENDATIONS_PER_PAGE,
+    );
+  }, [
+    activeTab,
+    adminRecPageStart,
+    displayedItems,
+    filteredDisplayedItems,
+  ]);
+
+  const adminRecPageNumbers = useMemo(
+    () => buildAdminPageNumbers(safeAdminRecPage, adminRecTotalPages),
+    [safeAdminRecPage, adminRecTotalPages],
+  );
+
+  const handleAdminRecPageChange = useCallback(
+    (nextPage: number) => {
+      const clamped = Math.max(1, Math.min(adminRecTotalPages, nextPage));
+      if (clamped === safeAdminRecPage) return;
+      setAdminRecPage(clamped);
+      setConfirmDeleteId(null);
+      if (adminListTopRef.current) {
+        const rect = adminListTopRef.current.getBoundingClientRect();
+        if (rect.top < 24) {
+          adminListTopRef.current.scrollIntoView({
+            behavior: prefersReducedMotion ? 'auto' : 'smooth',
+            block: 'start',
+          });
+        }
+      }
+    },
+    [adminRecTotalPages, prefersReducedMotion, safeAdminRecPage],
+  );
 
   const nextSortOrder = useMemo(() => {
     if (currentCollectionItems.length === 0) return 10;
@@ -601,6 +721,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlbumPreviewTrack(item.previewTrack ?? null);
     setVariant(item.variant);
     setPublished(item.published);
+    setFeatured(Boolean(item.featured));
     setSimpleModalOpen(true);
   };
 
@@ -787,6 +908,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           variant,
           sortOrder,
           published,
+          featured,
         };
         const savedPaths = new Set(collectRecommendationStoragePaths(payload));
         const unusedStaged = albumStagedMediaPaths.filter(
@@ -889,6 +1011,29 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         error instanceof Error
           ? error.message
           : 'Erro ao alterar visibilidade.',
+      );
+    }
+  };
+
+  const handleToggleFeatured = async (
+    item: RecommendationRecord,
+    nextFeatured: boolean,
+  ) => {
+    try {
+      await toggleRecommendationFeatured(item.id, nextFeatured);
+      const isAlbum = item.category === 'album';
+      setStatusMessage(
+        nextFeatured
+          ? isAlbum
+            ? 'Álbum marcado como destaque no topo.'
+            : 'Artista marcado como destaque no topo.'
+          : 'Destaque removido.',
+      );
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao alterar destaque.',
       );
     }
   };
@@ -1388,6 +1533,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               aria-selected={isActive}
               onClick={() => {
                 setActiveTab(tab.id);
+                setAdminRecPage(1);
+                setAdminRecSearch('');
                 setConfirmDeleteId(null);
                 setStatusMessage(null);
               }}
@@ -1462,6 +1609,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   aria-selected={isSelected}
                   onClick={() => {
                     setRecSubTab(sub.id);
+                    setAdminRecPage(1);
+                    setAdminRecSearch('');
                     setConfirmDeleteId(null);
                     setStatusMessage(null);
                   }}
@@ -1798,23 +1947,115 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           </SketchBox>
         </div>
       ) : (
-        <div className="flex flex-col gap-3">
-          {displayedItems.map((item, index) => {
+        <div ref={adminListTopRef} className="flex scroll-mt-6 flex-col gap-3">
+          {activeTab === 'recommendations' && displayedItems.length > 3 && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="relative flex min-w-[210px] flex-1 items-center sm:max-w-[320px]">
+                <Search
+                  className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--page-ink-soft)]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={adminRecSearch}
+                  onChange={(e) => {
+                    setAdminRecSearch(e.target.value);
+                    setAdminRecPage(1);
+                  }}
+                  placeholder={
+                    recSubTab === 'artist'
+                      ? 'Filtrar artista por nome ou cidade...'
+                      : 'Filtrar álbum ou artista...'
+                  }
+                  aria-label={
+                    recSubTab === 'artist'
+                      ? 'Filtrar artistas cadastrados'
+                      : 'Filtrar álbuns cadastrados'
+                  }
+                  className="w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] py-1.5 pr-8 pl-8 text-xs text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/60 focus:border-[var(--page-ink)] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+                />
+                {adminRecSearch && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAdminRecSearch('');
+                      setAdminRecPage(1);
+                    }}
+                    aria-label="Limpar filtro"
+                    className="absolute right-1.5 inline-flex h-6 w-6 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <p className="text-xs tabular-nums text-[var(--page-ink-soft)]">
+                {filteredDisplayedItems.length === 0
+                  ? 'Nenhum resultado encontrado'
+                  : adminRecTotalPages > 1
+                    ? `Mostrando ${adminRecPageStart + 1}–${Math.min(
+                        adminRecPageStart + ADMIN_RECOMMENDATIONS_PER_PAGE,
+                        filteredDisplayedItems.length,
+                      )} de ${filteredDisplayedItems.length}`
+                    : `${filteredDisplayedItems.length} ${
+                        filteredDisplayedItems.length === 1
+                          ? recSubTab === 'artist'
+                            ? 'artista'
+                            : 'álbum'
+                          : recSubTab === 'artist'
+                            ? 'artistas'
+                            : 'álbuns'
+                      }`}
+              </p>
+            </div>
+          )}
+
+          {activeTab === 'recommendations' &&
+          visibleListItems.length === 0 &&
+          isFilteringAdminRecs ? (
+            <div className="pr-1.5 pb-1.5">
+              <SketchBox
+                variant="c"
+                crosshatchShadow={false}
+                contentClassName="flex flex-col items-center justify-center gap-2.5 p-7 text-center"
+              >
+                <p className="font-sketch text-lg text-[var(--page-ink)]">
+                  nenhum cadastro encontrado para &ldquo;{adminRecSearch.trim()}&rdquo;
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdminRecSearch('');
+                    setAdminRecPage(1);
+                  }}
+                  className="cursor-pointer border border-[var(--page-ink)]/35 px-3 py-1 text-xs text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+                >
+                  Limpar filtro
+                </button>
+              </SketchBox>
+            </div>
+          ) : null}
+
+          {visibleListItems.map((item, localIndex) => {
+            const index = isFilteringAdminRecs
+              ? displayedItems.findIndex((entry) => entry.id === item.id)
+              : adminRecPageStart + localIndex;
+            const displayNumber = index >= 0 ? index + 1 : localIndex + 1;
             let thumbUrl = '';
             let primaryLabel = '';
             const secondaryParts: string[] = [
-              String(index + 1).padStart(2, '0'),
+              String(displayNumber).padStart(2, '0'),
             ];
 
             if (activeTab === 'artworks') {
               const art = item as ArtworkRecord;
               thumbUrl = art.imageUrl;
-              primaryLabel = art.title || art.alt || `Arte ${index + 1}`;
+              primaryLabel = art.title || art.alt || `Arte ${displayNumber}`;
               secondaryParts.push(`${art.width}×${art.height}`);
             } else if (activeTab === 'photos') {
               const ph = item as PhotoRecord;
               thumbUrl = ph.imageUrl;
-              primaryLabel = ph.caption || ph.alt || `Foto ${index + 1}`;
+              primaryLabel = ph.caption || ph.alt || `Foto ${displayNumber}`;
               if (ph.location) secondaryParts.push(ph.location);
               if (ph.date) secondaryParts.push(ph.date);
             } else {
@@ -1851,6 +2092,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       : 'player soundcloud',
                 );
               }
+              if (rec.featured) {
+                secondaryParts.push('★ destaque');
+              }
             }
 
             secondaryParts.push(item.published ? 'publicado' : 'rascunho');
@@ -1884,7 +2128,12 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleReorder(index, -1)}
-                      disabled={index === 0}
+                      disabled={isFilteringAdminRecs || index <= 0}
+                      title={
+                        isFilteringAdminRecs
+                          ? 'Limpe o filtro para reordenar'
+                          : 'Mover para cima'
+                      }
                       aria-label="Mover para cima"
                       className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
                     >
@@ -1893,12 +2142,55 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     <button
                       type="button"
                       onClick={() => void handleReorder(index, 1)}
-                      disabled={index === displayedItems.length - 1}
+                      disabled={
+                        isFilteringAdminRecs ||
+                        index < 0 ||
+                        index >= displayedItems.length - 1
+                      }
+                      title={
+                        isFilteringAdminRecs
+                          ? 'Limpe o filtro para reordenar'
+                          : 'Mover para baixo'
+                      }
                       aria-label="Mover para baixo"
                       className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] disabled:cursor-not-allowed disabled:opacity-30"
                     >
                       <ArrowDown className="h-4 w-4" aria-hidden="true" />
                     </button>
+                    {activeTab === 'recommendations' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const rec = item as RecommendationRecord;
+                          void handleToggleFeatured(rec, !rec.featured);
+                        }}
+                        aria-pressed={Boolean((item as RecommendationRecord).featured)}
+                        aria-label={
+                          (item as RecommendationRecord).featured
+                            ? 'Remover destaque'
+                            : 'Destacar no topo'
+                        }
+                        title={
+                          (item as RecommendationRecord).featured
+                            ? 'Remover destaque'
+                            : 'Destacar no topo'
+                        }
+                        className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center transition-colors hover:bg-[var(--page-hover-tint)] ${
+                          (item as RecommendationRecord).featured
+                            ? 'text-[var(--page-accent)]'
+                            : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                        }`}
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            (item as RecommendationRecord).featured
+                              ? 'fill-[var(--page-accent)]'
+                              : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -1969,6 +2261,69 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               </div>
             );
           })}
+
+          {/* Paginação automática no painel admin quando ultrapassa 10 recomendações */}
+          {activeTab === 'recommendations' && adminRecTotalPages > 1 && (
+            <nav
+              aria-label="Páginas de cadastros"
+              className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-ink)]/15 pt-3.5"
+            >
+              <p className="text-xs tabular-nums text-[var(--page-ink-soft)]">
+                Página {safeAdminRecPage} de {adminRecTotalPages}
+              </p>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleAdminRecPageChange(safeAdminRecPage - 1)}
+                  disabled={safeAdminRecPage <= 1}
+                  aria-label="Página anterior"
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--page-ink)]/30 px-2.5 py-1 text-xs text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Anterior</span>
+                </button>
+
+                {adminRecPageNumbers.map((entry, pageIdx) =>
+                  entry === 'ellipsis' ? (
+                    <span
+                      key={`admin-ellipsis-${pageIdx}`}
+                      aria-hidden="true"
+                      className="px-1.5 text-xs text-[var(--page-ink-soft)]"
+                    >
+                      ...
+                    </span>
+                  ) : (
+                    <button
+                      key={entry}
+                      type="button"
+                      onClick={() => handleAdminRecPageChange(entry)}
+                      aria-current={entry === safeAdminRecPage ? 'page' : undefined}
+                      aria-label={`Ir para página ${entry}`}
+                      className={`inline-flex h-[34px] min-w-[34px] cursor-pointer items-center justify-center border px-2 text-xs tabular-nums transition-colors ${
+                        entry === safeAdminRecPage
+                          ? 'border-[var(--page-ink)] bg-[var(--page-ink)] font-medium text-[var(--page-bg)]'
+                          : 'border-[var(--page-ink)]/25 text-[var(--page-ink-soft)] hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]'
+                      }`}
+                    >
+                      {entry}
+                    </button>
+                  ),
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => handleAdminRecPageChange(safeAdminRecPage + 1)}
+                  disabled={safeAdminRecPage >= adminRecTotalPages}
+                  aria-label="Próxima página"
+                  className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--page-ink)]/30 px-2.5 py-1 text-xs text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:cursor-not-allowed disabled:opacity-35"
+                >
+                  <span className="hidden sm:inline">Próxima</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </nav>
+          )}
         </div>
       )}
 
@@ -2445,15 +2800,39 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       ))}
                     </div>
 
-                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
-                      <input
-                        type="checkbox"
-                        checked={published}
-                        onChange={(e) => setPublished(e.target.checked)}
-                        className="h-4 w-4 accent-[var(--page-ink)]"
-                      />
-                      <span>Publicado no site</span>
-                    </label>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
+                        <input
+                          type="checkbox"
+                          checked={published}
+                          onChange={(e) => setPublished(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--page-ink)]"
+                        />
+                        <span>Publicado no site</span>
+                      </label>
+
+                      {activeTab === 'recommendations' && recSubTab === 'album' && (
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
+                          <input
+                            type="checkbox"
+                            checked={featured}
+                            onChange={(e) => setFeatured(e.target.checked)}
+                            className="h-4 w-4 accent-[var(--page-accent)]"
+                          />
+                          <span className="inline-flex items-center gap-1">
+                            <Star
+                              className={`h-3.5 w-3.5 ${
+                                featured
+                                  ? 'fill-[var(--page-accent)] text-[var(--page-accent)]'
+                                  : 'text-[var(--page-ink-soft)]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>Destacar no topo</span>
+                          </span>
+                        </label>
+                      )}
+                    </div>
                   </div>
 
                   {uploadProgress !== null && (

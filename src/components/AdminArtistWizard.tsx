@@ -82,6 +82,7 @@ export interface ArtistDraftState {
   previewTrack: PreviewTrack | null;
   variant: SketchVariant;
   published: boolean;
+  featured: boolean;
   sortOrder: number;
 }
 
@@ -113,6 +114,7 @@ export function createEmptyArtistDraft(sortOrder: number): ArtistDraftState {
     previewTrack: null,
     variant: 'a',
     published: true,
+    featured: false,
     sortOrder,
   };
 }
@@ -147,6 +149,7 @@ export function createArtistDraftFromRecord(
     previewTrack: item.previewTrack ?? null,
     variant: item.variant,
     published: item.published,
+    featured: Boolean(item.featured),
     sortOrder: item.sortOrder,
   };
 }
@@ -174,7 +177,8 @@ export function isArtistDraftDirty(
         Boolean(draft.previewTrack) ||
         draft.rating !== 5 ||
         draft.variant !== 'a' ||
-        draft.published !== true,
+        draft.published !== true ||
+        draft.featured !== false,
     );
   }
 
@@ -194,6 +198,7 @@ export function isArtistDraftDirty(
     draft.listenUrl !== baseline.listenUrl ||
     draft.variant !== baseline.variant ||
     draft.published !== baseline.published ||
+    draft.featured !== baseline.featured ||
     JSON.stringify(draft.bandLinks) !== JSON.stringify(baseline.bandLinks) ||
     JSON.stringify(draft.discography) !==
       JSON.stringify(baseline.discography) ||
@@ -593,6 +598,7 @@ export function AdminArtistWizard({
         variant: draft.variant,
         sortOrder: draft.sortOrder,
         published: draft.published,
+        featured: draft.featured,
       };
 
       const savedPaths = new Set(collectRecommendationStoragePaths(payload));
@@ -914,20 +920,47 @@ export function AdminArtistWizard({
                         ))}
                       </div>
 
-                      <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
-                        <input
-                          type="checkbox"
-                          checked={draft.published}
-                          onChange={(e) =>
-                            onChangeDraft((prev) => ({
-                              ...prev,
-                              published: e.target.checked,
-                            }))
-                          }
-                          className="h-4 w-4 accent-[var(--page-ink)]"
-                        />
-                        <span>Publicado no site</span>
-                      </label>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
+                          <input
+                            type="checkbox"
+                            checked={draft.published}
+                            onChange={(e) =>
+                              onChangeDraft((prev) => ({
+                                ...prev,
+                                published: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 accent-[var(--page-ink)]"
+                          />
+                          <span>Publicado no site</span>
+                        </label>
+
+                        <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
+                          <input
+                            type="checkbox"
+                            checked={draft.featured}
+                            onChange={(e) =>
+                              onChangeDraft((prev) => ({
+                                ...prev,
+                                featured: e.target.checked,
+                              }))
+                            }
+                            className="h-4 w-4 accent-[var(--page-accent)]"
+                          />
+                          <span className="inline-flex items-center gap-1">
+                            <Star
+                              className={`h-3.5 w-3.5 ${
+                                draft.featured
+                                  ? 'fill-[var(--page-accent)] text-[var(--page-accent)]'
+                                  : 'text-[var(--page-ink-soft)]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>Destacar no topo</span>
+                          </span>
+                        </label>
+                      </div>
                     </div>
                   </>
                 )}
@@ -1152,6 +1185,7 @@ export function AdminArtistWizard({
                               : `player ${draft.previewTrack.provider === 'spotify' ? 'Spotify' : 'SoundCloud'}`
                             : 'sem prévia musical',
                           draft.published ? 'publicado' : 'rascunho oculto',
+                          draft.featured ? 'em destaque' : null,
                         ]
                           .filter(Boolean)
                           .join(' · ')}

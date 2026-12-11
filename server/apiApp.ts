@@ -265,6 +265,7 @@ function mapRecommendationRow(row: Record<string, unknown>) {
     variant: sanitizeVariant(row.variant),
     sortOrder: Number(row.sort_order ?? 10),
     published: toBool(row.published),
+    featured: toBool(row.featured),
     createdAt: Number(row.created_at ?? 0),
     updatedAt: Number(row.updated_at ?? 0),
   };
@@ -395,6 +396,7 @@ function parseRecommendationBody(body: unknown) {
       variant: sanitizeVariant(rec.variant),
       sortOrder: clampSortOrder(rec.sortOrder),
       published: Boolean(rec.published),
+      featured: Boolean(rec.featured),
     },
   };
 }
@@ -1612,12 +1614,12 @@ export function createApiRouter(): Router {
           id, category, album, artist, year, city, members, cover_url, storage_path,
           rating, note, listen_url, spotify_url, soundcloud_url, instagram_url,
           band_links_json, band_photos_json, discography_json, preview_track_json,
-          width, height, variant, sort_order, published, created_at, updated_at
+          width, height, variant, sort_order, published, featured, created_at, updated_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9,
           $10, $11, $12, $13, $14, $15,
           $16, $17, $18, $19,
-          $20, $21, $22, $23, $24, $25, $26
+          $20, $21, $22, $23, $24, $25, $26, $27
         )`,
         [
           id,
@@ -1644,6 +1646,7 @@ export function createApiRouter(): Router {
           d.variant,
           d.sortOrder,
           d.published ? 1 : 0,
+          d.featured ? 1 : 0,
           now,
           now,
         ],
@@ -1676,8 +1679,8 @@ export function createApiRouter(): Router {
           band_links_json = $15, band_photos_json = $16, discography_json = $17,
           preview_track_json = $18,
           width = $19, height = $20, variant = $21, sort_order = $22,
-          published = $23, updated_at = $24
-         WHERE id = $25`,
+          published = $23, featured = $24, updated_at = $25
+         WHERE id = $26`,
         [
           d.category,
           d.album,
@@ -1702,6 +1705,7 @@ export function createApiRouter(): Router {
           d.variant,
           d.sortOrder,
           d.published ? 1 : 0,
+          d.featured ? 1 : 0,
           Date.now(),
           id,
         ],
@@ -1736,6 +1740,10 @@ export function createApiRouter(): Router {
       if (typeof body.published === 'boolean') {
         values.push(body.published ? 1 : 0);
         updates.push(`published = $${values.length}`);
+      }
+      if (typeof body.featured === 'boolean') {
+        values.push(body.featured ? 1 : 0);
+        updates.push(`featured = $${values.length}`);
       }
       if (Array.isArray(body.bandPhotos)) {
         sanitizedBandPhotos = sanitizeMediaList(body.bandPhotos);
