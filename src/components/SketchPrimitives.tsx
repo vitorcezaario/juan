@@ -411,7 +411,7 @@ export function SketchBox({
       )}
 
       {/* Espaço interno pronto para receber imagens e conteúdo */}
-      <div className={`relative z-10 flex-1 ${contentClassName}`}>
+      <div className={`relative z-10 min-h-0 flex-1 ${contentClassName}`}>
         {children}
       </div>
     </div>

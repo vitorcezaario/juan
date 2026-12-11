@@ -693,12 +693,8 @@ export function RecomendacoesPage() {
                           key={item.id}
                           className={`group relative flex flex-col items-center gap-2.5 text-center transition-transform duration-150 hover:-translate-y-0.5 ${cardWidthClass}`}
                         >
-                          {/* Área da capa + selo artesanal de destaque + botão de abrir ficha + Play/Pause */}
-                          <div
-                            className={`relative aspect-square w-full ${
-                              isAlbum && hasPreview ? 'pr-4 sm:pr-5' : ''
-                            }`}
-                          >
+                          {/* Área da capa em proporção 1:1 padronizada + selo artesanal de destaque + Play/Pause */}
+                          <div className="relative aspect-square w-full">
                             {isFeatured && (
                               <span
                                 title="Destaque"
@@ -717,7 +713,11 @@ export function RecomendacoesPage() {
                                   ? `Abrir ficha do álbum ${heading}${isFeatured ? ' (destaque)' : ''}`
                                   : `Abrir ficha completa de ${heading}${isFeatured ? ' (destaque)' : ''}`
                               }
-                              className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
+                              className={`absolute top-0 bottom-0 left-0 block cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)] ${
+                                isAlbum && hasPreview
+                                  ? 'right-4 sm:right-5'
+                                  : 'right-0'
+                              }`}
                             >
                               {hasPreview && (
                                 <div
@@ -766,18 +766,19 @@ export function RecomendacoesPage() {
                                       className="pointer-events-none absolute top-1.5 bottom-1.5 left-2 z-20 w-[1.5px] bg-[var(--page-ink)]/18"
                                     />
                                   )}
-                                  {item.coverSrc ? (
-                                    <GalleryArtworkImage
-                                      src={item.coverSrc}
-                                      alt={heading}
-                                      width={item.width}
-                                      height={item.height}
-                                      sizes="(max-width: 640px) 44vw, 220px"
-                                      className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-                                    />
-                                  ) : (
-                                    <div className="h-full w-full bg-[var(--page-surface-inner)]/60" />
-                                  )}
+                                  <div className="relative h-full w-full overflow-hidden bg-[var(--page-surface-inner)]/50">
+                                    {item.coverSrc ? (
+                                      <GalleryArtworkImage
+                                        src={item.coverSrc}
+                                        alt={heading}
+                                        width={item.width}
+                                        height={item.height}
+                                        sizes="(max-width: 640px) 44vw, 220px"
+                                        pictureClassName="absolute inset-0 block h-full w-full"
+                                        className="h-full w-full object-cover object-center transition-transform duration-200 group-hover:scale-[1.03]"
+                                      />
+                                    ) : null}
+                                  </div>
 
                                   {/* Barra fina de progresso de 30s na base interna da capa enquanto toca */}
                                   {isThisCardActive &&

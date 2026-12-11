@@ -257,7 +257,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                       </div>
                     </div>
                   )}
-                  <div className="relative z-10 h-full w-full">
+                  <div className="absolute inset-0 z-10 h-full w-full">
                     <SketchBox
                       variant={band.variant}
                       crosshatchShadow={false}
@@ -265,19 +265,20 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                       className="h-full w-full"
                       contentClassName="flex h-full w-full items-center justify-center p-2.5"
                     >
-                      {band.coverSrc ? (
-                        <GalleryArtworkImage
-                          src={band.coverSrc}
-                          alt={band.artist || band.album || 'Capa do artista'}
-                          width={band.width}
-                          height={band.height}
-                          priority
-                          sizes="185px"
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <div className="h-full w-full bg-[var(--page-surface-inner)]/55" />
-                      )}
+                      <div className="relative h-full w-full overflow-hidden bg-[var(--page-surface-inner)]/55">
+                        {band.coverSrc ? (
+                          <GalleryArtworkImage
+                            src={band.coverSrc}
+                            alt={band.artist || band.album || 'Capa do artista'}
+                            width={band.width}
+                            height={band.height}
+                            priority
+                            sizes="185px"
+                            pictureClassName="absolute inset-0 block h-full w-full"
+                            className="h-full w-full object-cover object-center"
+                          />
+                        ) : null}
+                      </div>
                     </SketchBox>
                   </div>
                 </div>
@@ -479,13 +480,14 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                         }
                         className="group flex cursor-zoom-in flex-col gap-1.5 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/30 p-2 text-left transition-colors hover:border-[var(--page-ink)]"
                       >
-                        <div className="aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
+                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
                           <GalleryArtworkImage
                             src={photo.imageUrl}
                             alt={
                               photo.caption ||
                               `Mídia ${idx + 1} de ${band.artist || 'banda'}`
                             }
+                            pictureClassName="absolute inset-0 block h-full w-full"
                             className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
                           />
                         </div>
@@ -557,11 +559,12 @@ function DiscographyCard({
 
   const inner = (
     <div className="group flex h-full flex-col gap-1.5 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/30 p-2 transition-colors hover:border-[var(--page-ink)]">
-      <div className="flex aspect-square w-full items-center justify-center overflow-hidden bg-[var(--page-surface-inner)]/70">
+      <div className="relative flex aspect-square w-full items-center justify-center overflow-hidden bg-[var(--page-surface-inner)]/70">
         {disc.coverUrl ? (
           <GalleryArtworkImage
             src={disc.coverUrl}
             alt={disc.title}
+            pictureClassName="absolute inset-0 block h-full w-full"
             className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
           />
         ) : (
