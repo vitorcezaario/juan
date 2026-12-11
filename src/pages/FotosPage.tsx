@@ -157,9 +157,10 @@ export function FotosPage() {
   return (
     <section
       aria-label="Galeria de fotos"
-      className="flex w-full flex-col items-center gap-4"
+      className="flex w-full flex-col items-center"
     >
       <h1 className="sr-only">Galeria de fotos — fr0ggyArt</h1>
+
       {/* Grade de revelações / fotos presas com fita no caderno */}
       <div
         className={`grid w-full px-0.5 pt-2 pb-3 sm:px-1 sm:pt-3 sm:pb-4 ${

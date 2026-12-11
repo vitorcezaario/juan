@@ -166,24 +166,22 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
 
   const total = slots.length;
   const hasMultiple = total > 1;
-  const safeIndex = total > 0 ? currentIndex % total : 0;
+  const safeIndex = currentIndex % total;
   const activeSlot = slots[safeIndex];
   const prevSlot = slots[(safeIndex - 1 + total) % total];
   const nextSlot = slots[(safeIndex + 1) % total];
 
-  const activeDims = activeSlot
-    ? (measuredDims[activeSlot.id] ?? {
-        width: activeSlot.width,
-        height: activeSlot.height,
-      })
-    : undefined;
+  const activeDims = measuredDims[activeSlot.id] ?? {
+    width: activeSlot.width,
+    height: activeSlot.height,
+  };
 
   const frameLayout = useMemo(
     () =>
-      activeSlot?.imageSrc
-        ? getAdaptiveMuralFrame(activeDims?.width, activeDims?.height)
+      activeSlot.imageSrc
+        ? getAdaptiveMuralFrame(activeDims.width, activeDims.height)
         : getAdaptiveMuralFrame(),
-    [activeSlot?.imageSrc, activeDims?.width, activeDims?.height],
+    [activeSlot.imageSrc, activeDims.width, activeDims.height],
   );
 
   const handleDimensionsLoaded = useCallback(
@@ -211,7 +209,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
 
   // Pré-carrega e pré-decodifica as artes adjacentes para troca instantânea no mural
   usePreloadGalleryImages(
-    hasMultiple ? [prevSlot?.imageSrc, nextSlot?.imageSrc] : [],
+    hasMultiple ? [prevSlot.imageSrc, nextSlot.imageSrc] : [],
   );
 
   const goPrev = useCallback(() => {
@@ -276,6 +274,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       className="flex w-full flex-col items-center gap-4 sm:gap-5"
     >
       <h1 className="sr-only">Mural de artes — fr0ggyArt</h1>
+
       {/* Linha principal: seta esquerda + mural adaptável com hachura + seta direita */}
       <div className="flex w-full items-center justify-center gap-4 sm:gap-8">
         {hasMultiple && (
@@ -337,8 +336,8 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
                     <GalleryArtworkImage
                       src={activeSlot.imageSrc}
                       alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
-                      width={activeDims?.width}
-                      height={activeDims?.height}
+                      width={activeDims.width}
+                      height={activeDims.height}
                       priority
                       sizes={frameLayout.sizes}
                       onDimensionsLoaded={(dims) =>

@@ -446,10 +446,10 @@ export function RecomendacoesPage() {
                             {/* Botão animado de Play/Pause fixado no canto inferior direito da capa */}
                             {hasPreview && item.previewTrack && (
                               <div
-                                className={`absolute bottom-3.5 z-20 sm:bottom-4 ${
+                                className={`absolute bottom-2.5 z-20 sm:bottom-4 ${
                                   isAlbum
-                                    ? 'right-7.5 sm:right-9'
-                                    : 'right-3.5 sm:right-4'
+                                    ? 'right-6 sm:right-9'
+                                    : 'right-2.5 sm:right-4'
                                 }`}
                               >
                                 <CardPreviewPlayButton

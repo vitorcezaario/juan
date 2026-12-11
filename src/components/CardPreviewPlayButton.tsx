@@ -77,10 +77,10 @@ export function CardPreviewPlayButton({
       whileHover={prefersReducedMotion ? undefined : { scale: 1.07, y: -1 }}
       whileTap={prefersReducedMotion ? undefined : { scale: 0.92 }}
       transition={{ type: 'spring', stiffness: 460, damping: 24 }}
-      className={`group/play relative inline-flex h-11 w-11 cursor-pointer items-center justify-center border-[1.5px] transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+      className={`group/play relative inline-flex h-7 w-7 cursor-pointer items-center justify-center border-[1.5px] transition-colors duration-150 after:absolute after:-inset-2 after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:h-11 sm:w-11 sm:after:hidden ${
         isPlaying
-          ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)] shadow-[2px_2px_0_var(--page-accent)]'
-          : 'border-[var(--page-ink)] bg-[var(--page-surface)]/95 text-[var(--page-ink)] shadow-[2px_2px_0_var(--page-ink)] hover:bg-[var(--page-ink)] hover:text-[var(--page-bg)]'
+          ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)] shadow-[1.5px_1.5px_0_var(--page-accent)] sm:shadow-[2px_2px_0_var(--page-accent)]'
+          : 'border-[var(--page-ink)]/90 bg-[var(--page-surface)]/85 text-[var(--page-ink)] shadow-[1.5px_1.5px_0_var(--page-ink)] hover:bg-[var(--page-ink)] hover:text-[var(--page-bg)] sm:border-[var(--page-ink)] sm:bg-[var(--page-surface)]/95 sm:shadow-[2px_2px_0_var(--page-ink)]'
       }`}
     >
       {/* Traço de progresso de 30s contornando o botão enquanto ativo */}
@@ -124,11 +124,11 @@ export function CardPreviewPlayButton({
           className="relative z-10 inline-flex items-center justify-center"
         >
           {isLoading ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <Loader2 className="h-3 w-3 animate-spin sm:h-4 sm:w-4" aria-hidden="true" />
           ) : isPlaying ? (
-            <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+            <Pause className="h-3 w-3 fill-current sm:h-4 sm:w-4" aria-hidden="true" />
           ) : (
-            <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
+            <Play className="ml-0.5 h-3 w-3 fill-current sm:h-4 sm:w-4" aria-hidden="true" />
           )}
         </motion.span>
       </AnimatePresence>
