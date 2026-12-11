@@ -359,7 +359,7 @@ export function RecomendacoesPage() {
                               }
                               className="block h-full w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
                             >
-                              {(isAlbum || isDirectPreview) && (
+                              {(isAlbum || hasPreview) && (
                                 <div
                                   aria-hidden="true"
                                   className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] -translate-y-1/2 transition-all duration-300 ease-out motion-reduce:transition-none ${

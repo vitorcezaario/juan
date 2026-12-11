@@ -144,6 +144,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
   const hasBothSections = discography.length > 0 && bandPhotos.length > 0;
 
   const isAlbum = band.category === 'album';
+  const showVinyl = isAlbum || Boolean(band.previewTrack);
   const primaryTitle = isAlbum ? band.album || band.artist : band.artist;
   const secondaryLine = isAlbum
     ? [band.artist, band.year].filter(Boolean).join(' · ')
@@ -232,21 +233,23 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           {/* Conteúdo rolável unificado */}
           <div className="flex-1 overflow-y-auto px-1.5 pr-3 sm:px-2 sm:pr-4">
             <div className="flex flex-col gap-6 pb-2">
-              {/* 1. Cabeçalho: capa + vinil, identidade, cidade, integrantes e links */}
+              {/* 1. Cabeçalho: capa (+ vinil quando for álbum ou houver prévia musical), identidade e links */}
               <div className="grid grid-cols-1 items-center gap-6 sm:grid-cols-[185px_1fr] sm:gap-8">
                 <div className="relative mx-auto aspect-square w-full max-w-[165px] sm:max-w-[185px]">
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-0 z-0 h-[86%] w-[86%] translate-x-[24%] -translate-y-1/2"
-                  >
+                  {showVinyl && (
                     <div
-                      className={`h-full w-full ${
-                        isPreviewSpinning ? 'animate-[spin_9s_linear_infinite]' : ''
-                      }`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-1/2 right-0 z-0 h-[86%] w-[86%] translate-x-[24%] -translate-y-1/2"
                     >
-                      <DrawnVinylDisc />
+                      <div
+                        className={`h-full w-full ${
+                          isPreviewSpinning ? 'animate-[spin_9s_linear_infinite]' : ''
+                        }`}
+                      >
+                        <DrawnVinylDisc />
+                      </div>
                     </div>
-                  </div>
+                  )}
                   <div className="relative z-10 h-full w-full">
                     <SketchBox
                       variant={band.variant}
@@ -258,7 +261,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                       {band.coverSrc ? (
                         <GalleryArtworkImage
                           src={band.coverSrc}
-                          alt={band.artist || band.album || 'Capa da banda'}
+                          alt={band.artist || band.album || 'Capa do artista'}
                           width={band.width}
                           height={band.height}
                           priority
@@ -272,7 +275,9 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-3 sm:pl-4">
+                <div
+                  className={`flex flex-col gap-3 ${showVinyl ? 'sm:pl-4' : ''}`}
+                >
                   <div className="flex flex-col gap-1">
                     {primaryTitle ? (
                       <h2 className="font-sketch text-2xl leading-tight text-[var(--page-ink)] sm:text-[28px]">
@@ -393,7 +398,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                     }
                     className="font-sketch inline-flex cursor-pointer items-baseline gap-1 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/35 px-2.5 py-0.5 text-xs text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]"
                   >
-                    <span>mídias da banda</span>
+                    <span>mídias</span>
                     <span className="font-sans text-[10px] tabular-nums opacity-70">
                       {bandPhotos.length}
                     </span>
@@ -449,7 +454,9 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   <h3 className="font-sketch flex items-center gap-1.5 text-base text-[var(--page-ink)]">
                     <ImageIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
-                      mídias da banda · fotos e shows ({bandPhotos.length})
+                      {showVinyl
+                        ? `mídias · fotos e shows (${bandPhotos.length})`
+                        : `galeria e mídias (${bandPhotos.length})`}
                     </span>
                   </h3>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
