@@ -275,6 +275,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       aria-label="Mural de artes"
       className="flex w-full flex-col items-center gap-5"
     >
+      <h1 className="sr-only">Mural de artes — fr0ggyArt</h1>
       {/* Linha principal: seta esquerda + mural adaptável com hachura + seta direita */}
       <div className="flex w-full items-center justify-center gap-4 sm:gap-8">
         {hasMultiple && (

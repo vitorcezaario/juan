@@ -5,6 +5,7 @@ import {
   getCachedListeningSettings,
   subscribeListeningSettings,
 } from '../lib/portfolioData';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 
 interface ListeningTrack {
   title: string;
@@ -53,6 +54,7 @@ function formatRelativeTimePtBr(unixSeconds: number): string {
 }
 
 export function ListenBrainzNowPlaying() {
+  const { shouldReduceEffects } = useEffectsPreference();
   const initialSettings = getCachedListeningSettings();
   const [settingsReady, setSettingsReady] = useState(initialSettings !== null);
   const [configuredUsername, setConfiguredUsername] = useState(
@@ -160,7 +162,7 @@ export function ListenBrainzNowPlaying() {
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[28%] -translate-y-1/2 ${
-            track?.isNowPlaying
+            track?.isNowPlaying && !shouldReduceEffects
               ? 'animate-[spin_9s_linear_infinite] motion-reduce:animate-none'
               : ''
           }`}
@@ -179,6 +181,8 @@ export function ListenBrainzNowPlaying() {
               <img
                 src={safeCoverUrl}
                 alt={track ? `Capa de ${track.title}` : 'Capa do álbum'}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 draggable={false}
                 onError={() => setCoverFailed(true)}
@@ -196,7 +200,7 @@ export function ListenBrainzNowPlaying() {
         <div className="flex items-center gap-1.5 text-[12px] text-[var(--page-ink-soft)] opacity-90">
           {track?.isNowPlaying ? (
             <>
-              <SketchEqualizer />
+              <SketchEqualizer animated={!shouldReduceEffects} />
               <span className="text-[var(--page-accent)]">ouvindo agora</span>
             </>
           ) : (
@@ -325,7 +329,10 @@ function SketchMusicNote() {
   );
 }
 
-function SketchEqualizer() {
+function SketchEqualizer({ animated = true }: { animated?: boolean }) {
+  const pulseClass = animated
+    ? 'origin-bottom animate-pulse motion-reduce:animate-none'
+    : 'origin-bottom';
   return (
     <svg
       viewBox="0 0 14 12"
@@ -338,21 +345,21 @@ function SketchEqualizer() {
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
-        className="origin-bottom animate-pulse motion-reduce:animate-none"
+        className={pulseClass}
       />
       <path
         d="M 7 10.5 L 7 2"
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
-        className="origin-bottom animate-pulse [animation-delay:180ms] motion-reduce:animate-none"
+        className={`${pulseClass} [animation-delay:180ms]`}
       />
       <path
         d="M 11.5 10.5 L 11.5 5.6"
         stroke="currentColor"
         strokeWidth="2"
         strokeLinecap="round"
-        className="origin-bottom animate-pulse [animation-delay:340ms] motion-reduce:animate-none"
+        className={`${pulseClass} [animation-delay:340ms]`}
       />
     </svg>
   );

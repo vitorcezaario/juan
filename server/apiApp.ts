@@ -82,12 +82,23 @@ function hashGuestbookClientIp(req: Request): string {
     .slice(0, 24);
 }
 
-function checkGuestbookRateLimit(req: Request): {
-  allowed: boolean;
-  retryAfterSeconds: number;
-} {
-  const key = hashGuestbookClientIp(req);
-  const now = Date.now();
+function parseRateTimestampList(raw: unknown): number[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => Number(item))
+      .filter((ts) => Number.isFinite(ts) && ts > 0);
+  } catch {
+    return [];
+  }
+}
+
+function checkGuestbookRateLimitMemory(
+  key: string,
+  now: number,
+): { allowed: boolean; retryAfterSeconds: number } {
   const cutoff = now - GUESTBOOK_RATE_WINDOW_MS;
   const recent = (guestbookRateMap.get(key) ?? []).filter((t) => t > cutoff);
 
@@ -112,6 +123,54 @@ function checkGuestbookRateLimit(req: Request): {
     guestbookRateMap.delete(firstKey);
   }
   return { allowed: true, retryAfterSeconds: 0 };
+}
+
+async function checkGuestbookRateLimit(req: Request): Promise<{
+  allowed: boolean;
+  retryAfterSeconds: number;
+}> {
+  const ipHash = hashGuestbookClientIp(req);
+  const dbKey = `gb:${ipHash}`;
+  const now = Date.now();
+  const cutoff = now - GUESTBOOK_RATE_WINDOW_MS;
+
+  try {
+    const db = await getDb();
+    const row = await db.queryOne<{ attempts_json: string }>(
+      'SELECT attempts_json FROM fr0ggy_auth_rate_limits WHERE ip_hash = $1',
+      [dbKey],
+    );
+    const recent = parseRateTimestampList(row?.attempts_json).filter(
+      (ts) => ts > cutoff,
+    );
+
+    if (recent.length >= GUESTBOOK_MAX_PER_WINDOW) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil((oldest + GUESTBOOK_RATE_WINDOW_MS - now) / 1000),
+      );
+      return { allowed: false, retryAfterSeconds };
+    }
+
+    recent.push(now);
+    await db.execute(
+      `INSERT INTO fr0ggy_auth_rate_limits (ip_hash, attempts_json, updated_at)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (ip_hash) DO UPDATE SET
+         attempts_json = EXCLUDED.attempts_json,
+         updated_at = EXCLUDED.updated_at`,
+      [dbKey, JSON.stringify(recent.slice(-GUESTBOOK_MAX_PER_WINDOW * 2)), now],
+    );
+    await db.execute(
+      'DELETE FROM fr0ggy_auth_rate_limits WHERE updated_at < $1',
+      [now - GUESTBOOK_RATE_WINDOW_MS * 2],
+    );
+    return { allowed: true, retryAfterSeconds: 0 };
+  } catch {
+    // Fallback em memória caso a leitura/escrita auxiliar de rate limit falhe
+    return checkGuestbookRateLimitMemory(ipHash, now);
+  }
 }
 
 function mapGuestbookRow(row: Record<string, unknown>) {
@@ -2035,7 +2094,7 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const rate = checkGuestbookRateLimit(req);
+      const rate = await checkGuestbookRateLimit(req);
       if (!rate.allowed) {
         res.setHeader('Retry-After', String(rate.retryAfterSeconds));
         res.status(429).json({

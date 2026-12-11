@@ -35,6 +35,56 @@ const THEME_META_COLORS: Record<SiteTheme, string> = {
   escuro: '#111010',
 };
 
+const ROUTE_SEO: Record<
+  AppRoute,
+  { title: string; description: string; robots: string }
+> = {
+  '/': {
+    title: 'fr0ggyArt — Artes, Fotografias e Recomendações Musicais',
+    description:
+      'Portfólio autoral fr0ggyArt com mural de artes originais, galeria de fotos, recomendações de artistas e álbuns com prévias de 30s e caderno de recados.',
+    robots: 'index, follow',
+  },
+  '/fotos': {
+    title: 'Fotos — fr0ggyArt',
+    description:
+      'Galeria fotográfica autoral de fr0ggyArt com revelações e registros visuais em estética de caderno analógico.',
+    robots: 'index, follow',
+  },
+  '/recomendacoes': {
+    title: 'Recomendações — fr0ggyArt',
+    description:
+      'Recomendações musicais de artistas e álbuns por fr0ggyArt, com fichas completas, discografia e prévias de 30 segundos.',
+    robots: 'index, follow',
+  },
+  '/recados': {
+    title: 'Caderno de Recados — fr0ggyArt',
+    description:
+      'Deixe um bilhete curto ou assinatura desenhada à mão no caderno de recados de fr0ggyArt.',
+    robots: 'index, follow',
+  },
+  '/admin': {
+    title: 'Estúdio — fr0ggyArt',
+    description: 'Painel administrativo privado do portfólio fr0ggyArt.',
+    robots: 'noindex, nofollow',
+  },
+};
+
+function upsertMetaTag(
+  selector: string,
+  attrName: 'name' | 'property',
+  attrValue: string,
+  content: string,
+): void {
+  let el = document.querySelector<HTMLMetaElement>(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attrName, attrValue);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
 function resolveRoute(pathname: string): AppRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/admin') {
@@ -102,6 +152,37 @@ function AppShell() {
   }, [isAdminRoute]);
 
   useEffect(() => {
+    const seo = ROUTE_SEO[currentRoute];
+    document.title = seo.title;
+    upsertMetaTag('meta[name="description"]', 'name', 'description', seo.description);
+    upsertMetaTag('meta[name="robots"]', 'name', 'robots', seo.robots);
+    upsertMetaTag('meta[property="og:title"]', 'property', 'og:title', seo.title);
+    upsertMetaTag(
+      'meta[property="og:description"]',
+      'property',
+      'og:description',
+      seo.description,
+    );
+    upsertMetaTag('meta[name="twitter:title"]', 'name', 'twitter:title', seo.title);
+    upsertMetaTag(
+      'meta[name="twitter:description"]',
+      'name',
+      'twitter:description',
+      seo.description,
+    );
+
+    const canonicalUrl = `${window.location.origin}${currentRoute === '/' ? '/' : currentRoute}`;
+    upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', canonicalUrl);
+  }, [currentRoute]);
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme;
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
@@ -143,6 +224,13 @@ function AppShell() {
 
   return (
     <div className="relative min-h-dvh w-full overflow-x-hidden bg-[var(--page-bg)] text-[var(--page-ink)] transition-colors duration-200">
+      <a
+        href="#conteudo-principal"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:border-2 focus:border-[var(--page-ink)] focus:bg-[var(--page-surface)] focus:px-3.5 focus:py-2 focus:text-xs focus:font-medium focus:text-[var(--page-ink)] focus:shadow-md"
+      >
+        Pular para o conteúdo
+      </a>
+
       <AnimatePresence mode="wait">
         {isLoading && (
           <LoadingScreen
@@ -255,7 +343,9 @@ function AppShell() {
         )}
 
         <main
-          className={`relative z-10 flex w-full flex-1 justify-center ${
+          id="conteudo-principal"
+          tabIndex={-1}
+          className={`relative z-10 flex w-full flex-1 justify-center focus:outline-none ${
             isAdminRoute
               ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
               : currentRoute === '/fotos'

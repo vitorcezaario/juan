@@ -313,6 +313,24 @@ export async function fetchLatestListenBrainzTrack(
       };
     }
 
+    if (recentRes.status === 429 || playingNowRes.status === 429) {
+      const stale = lastGoodResults.get(cacheKey);
+      if (stale) {
+        return { status: 200, body: stale };
+      }
+      return {
+        status: 429,
+        body: {
+          configured: true,
+          username,
+          profileUrl,
+          track: null,
+          error:
+            'Limite de consultas ao ListenBrainz atingido temporariamente. Tente novamente em instantes.',
+        },
+      };
+    }
+
     if (!recentRes.ok && !playingNowRes.ok) {
       const stale = lastGoodResults.get(cacheKey);
       if (stale) {

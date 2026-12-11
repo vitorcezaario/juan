@@ -134,6 +134,7 @@ export function RecomendacoesPage() {
       aria-label="Recomendações de artistas e álbuns"
       className="flex w-full flex-col items-center gap-4 sm:gap-5"
     >
+      <h1 className="sr-only">Recomendações musicais — fr0ggyArt</h1>
       {/* Bloco central seguindo o esboço: abas ARTISTAS e ÁLBUNS alinhadas acima da moldura */}
       <div className="flex w-full max-w-[740px] flex-col items-center">
         <div
@@ -213,6 +214,11 @@ export function RecomendacoesPage() {
           aria-labelledby={`rec-tab-${activeCategory}`}
           className="w-full pr-2 pb-2"
         >
+          <h2 className="sr-only">
+            {activeCategory === 'album'
+              ? 'Álbuns recomendados'
+              : 'Artistas recomendados'}
+          </h2>
           <SketchBox
             variant={activeCategory === 'artist' ? 'a' : 'b'}
             doubleFrame

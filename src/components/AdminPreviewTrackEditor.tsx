@@ -249,6 +249,8 @@ export function AdminPreviewTrackEditor({
             <img
               src={track.artworkUrl}
               alt={track.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
@@ -326,6 +328,8 @@ export function AdminPreviewTrackEditor({
               <img
                 src={value.artworkUrl}
                 alt={value.title}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
               />
@@ -555,6 +559,7 @@ export function AdminPreviewTrackEditor({
             <input
               type="text"
               value={searchInput}
+              aria-label="Buscar prévia musical por nome da música ou artista"
               onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
@@ -610,6 +615,7 @@ export function AdminPreviewTrackEditor({
               type="text"
               inputMode="url"
               value={soundcloudInput}
+              aria-label="Link do SoundCloud para prévia musical"
               onChange={(e) => setSoundcloudInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

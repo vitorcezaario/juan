@@ -80,11 +80,19 @@ export async function apiFetch<T>(
     throw new ApiError('Faça login como administrador para continuar.', 401);
   }
 
-  const response = await fetch(path, {
-    ...rest,
-    headers: reqHeaders,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...rest,
+      headers: reqHeaders,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(
+      'Não foi possível conectar ao servidor. Verifique sua conexão e tente novamente.',
+      0,
+    );
+  }
 
   const contentType = response.headers.get('content-type') ?? '';
   const payload = contentType.includes('application/json')
@@ -98,13 +106,20 @@ export async function apiFetch<T>(
         listener();
       }
     }
+    const fallbackMsg =
+      response.status === 429
+        ? 'Muitas requisições em sequência. Aguarde alguns instantes e tente novamente.'
+        : response.status === 503
+          ? 'Serviço temporariamente indisponível. Tente novamente em instantes.'
+          : `Erro na requisição (${response.status}).`;
+
     const serverMsg =
       payload &&
       typeof payload === 'object' &&
       'error' in payload &&
       typeof (payload as { error?: unknown }).error === 'string'
         ? (payload as { error: string }).error
-        : `Erro na requisição (${response.status}).`;
+        : fallbackMsg;
     throw new ApiError(serverMsg, response.status, payload);
   }
 

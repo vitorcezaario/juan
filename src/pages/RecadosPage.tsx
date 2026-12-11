@@ -260,6 +260,7 @@ export function RecadosPage() {
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
                     maxLength={FIELD_LIMITS.guestbookMessage}
+                    aria-describedby="guestbook-privacy-notice"
                     placeholder="Escreva uma nota curta, uma música ou algo que chamou atenção..."
                     className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm leading-relaxed text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                   />
@@ -277,10 +278,17 @@ export function RecadosPage() {
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <p className="text-[11px] text-[var(--page-ink-soft)]">
-                    os recados entram no caderno após aprovação
-                  </p>
+                <p
+                  id="guestbook-privacy-notice"
+                  className="border-l-2 border-[var(--page-ink)]/30 pl-2.5 text-[11px] leading-relaxed text-[var(--page-ink-soft)]"
+                >
+                  Aviso de privacidade (LGPD): nome, recado e assinatura passam
+                  por aprovação para exibição pública neste caderno. Não envie
+                  dados pessoais sensíveis (como telefone, endereço completo,
+                  CPF ou e-mail).
+                </p>
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     {entries.length > 0 && (
                       <button

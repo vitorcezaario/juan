@@ -7,7 +7,7 @@ export const SIGNATURE_HEIGHT = 110;
 const MAX_STROKES = 24;
 const MAX_POINTS_PER_STROKE = 120;
 const MAX_TOTAL_POINTS = 900;
-const MIN_POINT_DISTANCE = 2.4;
+const MIN_POINT_DISTANCE = 1.8;
 
 /**
  * Converte uma sequência de coordenadas numéricas [x, y] em caminho SVG suave
@@ -37,6 +37,51 @@ function countTotalPoints(strokes: SignatureStroke[]): number {
   let total = 0;
   for (const s of strokes) total += s.length;
   return total;
+}
+
+function roundCoord(value: number, max: number): number {
+  return Math.round(Math.max(0, Math.min(max, value)) * 10) / 10;
+}
+
+/**
+ * Converte clientX/clientY para o sistema de coordenadas real do viewBox do SVG
+ * usando a matriz inversa (getScreenCTM), evitando qualquer deslocamento ou
+ * distorção causada por proporção, zoom ou transformações CSS.
+ */
+function clientToSvgPoint(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): [number, number] | null {
+  const ctm = svg.getScreenCTM();
+  if (ctm) {
+    const pt = svg.createSVGPoint();
+    pt.x = clientX;
+    pt.y = clientY;
+    const local = pt.matrixTransform(ctm.inverse());
+    if (Number.isFinite(local.x) && Number.isFinite(local.y)) {
+      return [
+        roundCoord(local.x, SIGNATURE_WIDTH),
+        roundCoord(local.y, SIGNATURE_HEIGHT),
+      ];
+    }
+  }
+
+  // Fallback respeitando preserveAspectRatio="xMidYMid meet"
+  const rect = svg.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  const scale = Math.min(
+    rect.width / SIGNATURE_WIDTH,
+    rect.height / SIGNATURE_HEIGHT,
+  );
+  const renderedWidth = SIGNATURE_WIDTH * scale;
+  const renderedHeight = SIGNATURE_HEIGHT * scale;
+  const offsetX = (rect.width - renderedWidth) / 2;
+  const offsetY = (rect.height - renderedHeight) / 2;
+
+  const x = (clientX - rect.left - offsetX) / scale;
+  const y = (clientY - rect.top - offsetY) / scale;
+  return [roundCoord(x, SIGNATURE_WIDTH), roundCoord(y, SIGNATURE_HEIGHT)];
 }
 
 interface SignatureSvgProps {
@@ -103,74 +148,108 @@ export function SignaturePad({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [activeStroke, setActiveStroke] = useState<SignatureStroke | null>(null);
   const activeStrokeRef = useRef<SignatureStroke | null>(null);
-  const isDrawingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
 
   const totalSavedPoints = countTotalPoints(strokes);
   const limitReached =
     strokes.length >= MAX_STROKES || totalSavedPoints >= MAX_TOTAL_POINTS;
 
-  const getLogicalPoint = (
-    event: PointerEvent<SVGSVGElement>,
-  ): [number, number] | null => {
-    const svg = svgRef.current;
-    if (!svg) return null;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return null;
-    const x = ((event.clientX - rect.left) / rect.width) * SIGNATURE_WIDTH;
-    const y = ((event.clientY - rect.top) / rect.height) * SIGNATURE_HEIGHT;
-    return [
-      Math.round(Math.max(0, Math.min(SIGNATURE_WIDTH, x)) * 10) / 10,
-      Math.round(Math.max(0, Math.min(SIGNATURE_HEIGHT, y)) * 10) / 10,
-    ];
+  const appendSamplePoint = (
+    point: [number, number],
+    current: SignatureStroke,
+  ): SignatureStroke => {
+    if (
+      current.length >= MAX_POINTS_PER_STROKE ||
+      totalSavedPoints + current.length >= MAX_TOTAL_POINTS
+    ) {
+      return current;
+    }
+    const last = current[current.length - 1];
+    if (!last) return [point];
+    const dx = point[0] - last[0];
+    const dy = point[1] - last[1];
+    if (Math.hypot(dx, dy) < MIN_POINT_DISTANCE) {
+      return current;
+    }
+    return [...current, point];
   };
 
   const handlePointerDown = (event: PointerEvent<SVGSVGElement>) => {
     if (disabled || limitReached) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
-    const point = getLogicalPoint(event);
+    if (activePointerIdRef.current !== null) return;
+
+    const svg = svgRef.current;
+    if (!svg) return;
+    const point = clientToSvgPoint(svg, event.clientX, event.clientY);
     if (!point) return;
 
-    event.currentTarget.setPointerCapture(event.pointerId);
-    isDrawingRef.current = true;
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Alguns navegadores móveis podem recusar capture em toques sintéticos
+    }
+    activePointerIdRef.current = event.pointerId;
     const nextStroke: SignatureStroke = [point];
     activeStrokeRef.current = nextStroke;
     setActiveStroke(nextStroke);
   };
 
   const handlePointerMove = (event: PointerEvent<SVGSVGElement>) => {
-    if (!isDrawingRef.current || disabled) return;
-    const point = getLogicalPoint(event);
-    if (!point) return;
+    if (disabled || activePointerIdRef.current !== event.pointerId) return;
+    const svg = svgRef.current;
+    if (!svg) return;
 
-    const prev = activeStrokeRef.current;
-    if (!prev || prev.length === 0) {
-      const nextStroke: SignatureStroke = [point];
-      activeStrokeRef.current = nextStroke;
-      setActiveStroke(nextStroke);
-      return;
+    let working = activeStrokeRef.current ?? [];
+    const nativeEvt = event.nativeEvent;
+    const samples =
+      typeof nativeEvt.getCoalescedEvents === 'function'
+        ? nativeEvt.getCoalescedEvents()
+        : [nativeEvt];
+    const eventsToProcess = samples.length > 0 ? samples : [nativeEvt];
+
+    let changed = false;
+    for (const sample of eventsToProcess) {
+      const point = clientToSvgPoint(svg, sample.clientX, sample.clientY);
+      if (!point) continue;
+      const updated = appendSamplePoint(point, working);
+      if (updated !== working) {
+        working = updated;
+        changed = true;
+      }
     }
-    if (
-      prev.length >= MAX_POINTS_PER_STROKE ||
-      totalSavedPoints + prev.length >= MAX_TOTAL_POINTS
-    ) {
-      return;
+
+    if (changed) {
+      activeStrokeRef.current = working;
+      setActiveStroke(working);
     }
-    const last = prev[prev.length - 1];
-    const dx = point[0] - last[0];
-    const dy = point[1] - last[1];
-    if (Math.hypot(dx, dy) < MIN_POINT_DISTANCE) {
-      return;
-    }
-    const nextStroke: SignatureStroke = [...prev, point];
-    activeStrokeRef.current = nextStroke;
-    setActiveStroke(nextStroke);
   };
 
-  const finishStroke = () => {
-    if (!isDrawingRef.current) return;
-    isDrawingRef.current = false;
+  const finishStroke = (event: PointerEvent<SVGSVGElement>) => {
+    if (activePointerIdRef.current !== event.pointerId) return;
+    activePointerIdRef.current = null;
 
-    const committed = activeStrokeRef.current;
+    const svg = svgRef.current;
+    let committed = activeStrokeRef.current;
+    if (svg && committed && committed.length > 0 && event.type === 'pointerup') {
+      const endPoint = clientToSvgPoint(svg, event.clientX, event.clientY);
+      if (endPoint) {
+        committed = appendSamplePoint(endPoint, committed);
+      }
+    }
+
+    if (
+      event.currentTarget.hasPointerCapture &&
+      event.currentTarget.hasPointerCapture(event.pointerId)
+    ) {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      } catch {
+        // Ignora se já foi liberado
+      }
+    }
+
     activeStrokeRef.current = null;
     setActiveStroke(null);
 
@@ -219,13 +298,13 @@ export function SignaturePad({
         {/* Linha de base sutil para guiar a assinatura */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute right-4 bottom-5 left-4 border-b border-dotted border-[var(--page-ink)]/20"
+          className="pointer-events-none absolute right-4 bottom-[22%] left-4 border-b border-dotted border-[var(--page-ink)]/20"
         />
 
         {!hasAnyStroke && (
           <span
             aria-hidden="true"
-            className="font-sketch pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-[var(--page-ink-soft)] opacity-50 select-none"
+            className="font-sketch pointer-events-none absolute inset-0 flex items-center justify-center px-3 text-center text-sm text-[var(--page-ink-soft)] opacity-50 select-none"
           >
             rabisque ou assine aqui com o mouse ou dedo
           </span>
@@ -234,13 +313,15 @@ export function SignaturePad({
         <svg
           ref={svgRef}
           viewBox={`0 0 ${SIGNATURE_WIDTH} ${SIGNATURE_HEIGHT}`}
+          preserveAspectRatio="xMidYMid meet"
           role="application"
           aria-label="Área para desenhar assinatura à mão"
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishStroke}
           onPointerCancel={finishStroke}
-          className={`block h-[106px] w-full touch-none select-none ${
+          onLostPointerCapture={finishStroke}
+          className={`block aspect-[360/110] w-full touch-none select-none ${
             disabled || limitReached ? 'cursor-not-allowed' : 'cursor-crosshair'
           }`}
           fill="none"
@@ -256,6 +337,14 @@ export function SignaturePad({
               vectorEffect="non-scaling-stroke"
             />
           ))}
+          {activeStroke && activeStroke.length === 1 && (
+            <circle
+              cx={activeStroke[0][0]}
+              cy={activeStroke[0][1]}
+              r={1.1}
+              fill="var(--page-accent)"
+            />
+          )}
           {activeStroke && activeStroke.length >= 2 && (
             <path
               d={strokeToSmoothPath(activeStroke)}
