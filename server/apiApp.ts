@@ -493,27 +493,64 @@ export function createApiRouter(): Router {
     }
   };
 
+  const mapArtistProfileRow = (row: Record<string, unknown> | null) => ({
+    displayName: typeof row?.display_name === 'string' ? row.display_name : '',
+    role: typeof row?.role === 'string' ? row.role : '',
+    city: typeof row?.city === 'string' ? row.city : '',
+    bio: typeof row?.bio === 'string' ? row.bio : '',
+    avatarUrl: typeof row?.avatar_url === 'string' ? row.avatar_url : '',
+    avatarStoragePath:
+      typeof row?.avatar_storage_path === 'string'
+        ? row.avatar_storage_path
+        : '',
+    avatarWidth: Number(row?.avatar_width ?? 0) || 0,
+    avatarHeight: Number(row?.avatar_height ?? 0) || 0,
+    contactEmail:
+      typeof row?.contact_email === 'string' ? row.contact_email : '',
+    instagramUrl:
+      typeof row?.instagram_url === 'string' ? row.instagram_url : '',
+    links: safeJsonParseArray<SanitizedLink>(row?.links_json),
+    updatedAt: Number(row?.updated_at ?? 0) || 0,
+  });
+
+  const validateOptionalEmail = (raw: unknown): string | null => {
+    if (raw === undefined || raw === null) return '';
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.length > 160) return null;
+    if (!/^[^\s@<>]{1,64}@[^\s@<>]{1,190}\.[^\s@<>]{2,24}$/.test(trimmed)) {
+      return null;
+    }
+    return trimmed;
+  };
+
   // ===========================================================================
-  // Bootstrap público (1 única requisição paralela para artes, fotos, recomendações e escuta)
+  // Bootstrap público (1 única requisição paralela para artes, fotos, recomendações, escuta e sobre)
   // ===========================================================================
   router.get('/bootstrap', async (req, res) => {
     try {
       const db = await getDb();
-      const [artworkRows, photoRows, recRows, listeningRow] = await Promise.all([
-        db.query(
-          'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.query(
-          'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.query(
-          'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-        ),
-        db.queryOne<{ listenbrainz_username: string }>(
-          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
-          ['listening'],
-        ),
-      ]);
+      const [artworkRows, photoRows, recRows, listeningRow, aboutRow] =
+        await Promise.all([
+          db.query(
+            'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.query(
+            'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.query(
+            'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+          ),
+          db.queryOne<{ listenbrainz_username: string }>(
+            'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+            ['listening'],
+          ),
+          db.queryOne(
+            'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
+            ['main'],
+          ),
+        ]);
 
       setPublicListCache(req, res);
       res.json({
@@ -523,6 +560,7 @@ export function createApiRouter(): Router {
         listening: {
           listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
         },
+        about: mapArtistProfileRow(aboutRow),
       });
     } catch (error) {
       sendServerError(
@@ -829,6 +867,140 @@ export function createApiRouter(): Router {
       res.json({ listenbrainzUsername: normalized });
     } catch {
       res.status(500).json({ error: 'Erro ao salvar configurações de escuta.' });
+    }
+  });
+
+  // ===========================================================================
+  // Perfil "Sobre o artista" (leitura pública + edição autenticada pelo admin)
+  // ===========================================================================
+  router.get('/settings/about', async (req, res) => {
+    try {
+      const db = await getDb();
+      const row = await db.queryOne(
+        'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
+        ['main'],
+      );
+      setPublicListCache(req, res);
+      res.json(mapArtistProfileRow(row));
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/settings/about',
+        'Erro ao carregar informações do artista.',
+        error,
+      );
+    }
+  });
+
+  router.put('/settings/about', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const displayName = clampString(body.displayName, 80);
+      const role = clampString(body.role, 120);
+      const city = clampString(body.city, 100);
+      const bio = clampString(body.bio, 2000);
+      const contactEmail = validateOptionalEmail(body.contactEmail);
+      if (contactEmail === null) {
+        res.status(400).json({
+          error: 'Informe um endereço de e-mail válido ou deixe o campo em branco.',
+        });
+        return;
+      }
+
+      const instagramUrl = validateOptionalHttpsUrl(body.instagramUrl);
+      if (instagramUrl === null) {
+        res.status(400).json({
+          error: 'O link do Instagram precisa começar com https://.',
+        });
+        return;
+      }
+
+      const rawAvatarUrl =
+        typeof body.avatarUrl === 'string' ? body.avatarUrl.trim() : '';
+      let avatarUrl = '';
+      if (rawAvatarUrl) {
+        const validatedAvatar = validateImageUrl(rawAvatarUrl);
+        if (!validatedAvatar) {
+          res.status(400).json({ error: 'URL da foto do artista inválida.' });
+          return;
+        }
+        avatarUrl = validatedAvatar;
+      }
+
+      const avatarStoragePath = avatarUrl
+        ? clampString(body.avatarStoragePath, SERVER_LIMITS.storagePath)
+        : '';
+      const avatarWidth = avatarUrl ? clampDimension(body.avatarWidth) : 0;
+      const avatarHeight = avatarUrl ? clampDimension(body.avatarHeight) : 0;
+
+      const links = sanitizeLinkList(body.links);
+      if (links === null) {
+        res.status(400).json({
+          error: 'Links extras inválidos. Use endereços começando com https://.',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const now = Date.now();
+      await db.execute(
+        `INSERT INTO fr0ggy_artist_profile (
+           id, display_name, role, city, bio,
+           avatar_url, avatar_storage_path, avatar_width, avatar_height,
+           contact_email, instagram_url, links_json, updated_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (id) DO UPDATE SET
+           display_name = EXCLUDED.display_name,
+           role = EXCLUDED.role,
+           city = EXCLUDED.city,
+           bio = EXCLUDED.bio,
+           avatar_url = EXCLUDED.avatar_url,
+           avatar_storage_path = EXCLUDED.avatar_storage_path,
+           avatar_width = EXCLUDED.avatar_width,
+           avatar_height = EXCLUDED.avatar_height,
+           contact_email = EXCLUDED.contact_email,
+           instagram_url = EXCLUDED.instagram_url,
+           links_json = EXCLUDED.links_json,
+           updated_at = EXCLUDED.updated_at`,
+        [
+          'main',
+          displayName,
+          role,
+          city,
+          bio,
+          avatarUrl,
+          avatarStoragePath,
+          avatarWidth,
+          avatarHeight,
+          contactEmail,
+          instagramUrl,
+          JSON.stringify(links),
+          now,
+        ],
+      );
+
+      res.json({
+        displayName,
+        role,
+        city,
+        bio,
+        avatarUrl,
+        avatarStoragePath,
+        avatarWidth,
+        avatarHeight,
+        contactEmail,
+        instagramUrl,
+        links,
+        updatedAt: now,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/settings/about',
+        'Erro ao salvar informações do artista.',
+        error,
+      );
     }
   });
 
@@ -2227,25 +2399,35 @@ export function createApiRouter(): Router {
   router.get('/admin/export', requireAdminAuth, async (req, res) => {
     try {
       const db = await getDb();
-      const [artworkRows, photoRows, recRows, guestbookRows, listeningRow] =
-        await Promise.all([
-          db.query(
-            'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.query(
-            'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.query(
-            'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.query(
-            'SELECT * FROM guestbook_entries ORDER BY created_at DESC',
-          ),
-          db.queryOne<{ listenbrainz_username: string }>(
-            'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
-            ['listening'],
-          ),
-        ]);
+      const [
+        artworkRows,
+        photoRows,
+        recRows,
+        guestbookRows,
+        listeningRow,
+        aboutRow,
+      ] = await Promise.all([
+        db.query(
+          'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM photos ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM guestbook_entries ORDER BY created_at DESC',
+        ),
+        db.queryOne<{ listenbrainz_username: string }>(
+          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+          ['listening'],
+        ),
+        db.queryOne(
+          'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
+          ['main'],
+        ),
+      ]);
 
       const artworks = artworkRows.map(mapArtworkRow);
       const photos = photoRows.map(mapPhotoRow);
@@ -2276,6 +2458,7 @@ export function createApiRouter(): Router {
           listening: {
             listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
           },
+          about: mapArtistProfileRow(aboutRow),
         },
       });
     } catch (error) {

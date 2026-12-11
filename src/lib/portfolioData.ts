@@ -37,6 +37,11 @@ export const FIELD_LIMITS = {
   guestbookAuthor: 48,
   guestbookLocation: 48,
   guestbookMessage: 280,
+  aboutDisplayName: 80,
+  aboutRole: 120,
+  aboutBio: 2000,
+  aboutEmail: 160,
+  maxAboutLinks: 8,
 } as const;
 
 const IMAGE_URL_PATTERN = /^(https:\/\/|\/|media:\/\/).+/;
@@ -172,6 +177,36 @@ export interface GuestbookSubmissionInput {
   variant?: SketchVariant;
   website?: string;
 }
+
+export interface ArtistProfileRecord {
+  displayName: string;
+  role: string;
+  city: string;
+  bio: string;
+  avatarUrl: string;
+  avatarStoragePath: string;
+  avatarWidth: number;
+  avatarHeight: number;
+  contactEmail: string;
+  instagramUrl: string;
+  links: ExternalLinkItem[];
+  updatedAt?: number;
+}
+
+export const EMPTY_ARTIST_PROFILE: ArtistProfileRecord = {
+  displayName: '',
+  role: '',
+  city: '',
+  bio: '',
+  avatarUrl: '',
+  avatarStoragePath: '',
+  avatarWidth: 0,
+  avatarHeight: 0,
+  contactEmail: '',
+  instagramUrl: '',
+  links: [],
+  updatedAt: 0,
+};
 
 export type PortfolioCollectionName =
   | 'artworks'
@@ -478,11 +513,71 @@ interface PublicPortfolioCache {
   photos: PhotoRecord[] | null;
   recommendations: RecommendationRecord[] | null;
   listening: ListeningSettingsRecord | null;
+  about: ArtistProfileRecord | null;
   timestamps: {
     artworks: number;
     photos: number;
     recommendations: number;
     listening: number;
+    about: number;
+  };
+}
+
+function normalizeArtistProfileRecord(raw: unknown): ArtistProfileRecord {
+  if (!raw || typeof raw !== 'object') {
+    return { ...EMPTY_ARTIST_PROFILE, links: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawLinks = Array.isArray(obj.links)
+    ? (obj.links as ExternalLinkItem[])
+    : [];
+  const avatarUrlRaw =
+    typeof obj.avatarUrl === 'string'
+      ? obj.avatarUrl.trim().slice(0, FIELD_LIMITS.imageUrl)
+      : '';
+  const avatarUrl =
+    avatarUrlRaw && IMAGE_URL_PATTERN.test(avatarUrlRaw) ? avatarUrlRaw : '';
+
+  return {
+    displayName:
+      typeof obj.displayName === 'string'
+        ? clampString(obj.displayName, FIELD_LIMITS.aboutDisplayName)
+        : '',
+    role:
+      typeof obj.role === 'string'
+        ? clampString(obj.role, FIELD_LIMITS.aboutRole)
+        : '',
+    city:
+      typeof obj.city === 'string'
+        ? clampString(obj.city, FIELD_LIMITS.city)
+        : '',
+    bio:
+      typeof obj.bio === 'string'
+        ? obj.bio.trim().slice(0, FIELD_LIMITS.aboutBio)
+        : '',
+    avatarUrl,
+    avatarStoragePath:
+      typeof obj.avatarStoragePath === 'string'
+        ? clampString(obj.avatarStoragePath, FIELD_LIMITS.storagePath)
+        : '',
+    avatarWidth:
+      typeof obj.avatarWidth === 'number' && obj.avatarWidth > 0
+        ? clampDimension(obj.avatarWidth)
+        : 0,
+    avatarHeight:
+      typeof obj.avatarHeight === 'number' && obj.avatarHeight > 0
+        ? clampDimension(obj.avatarHeight)
+        : 0,
+    contactEmail:
+      typeof obj.contactEmail === 'string'
+        ? clampString(obj.contactEmail, FIELD_LIMITS.aboutEmail)
+        : '',
+    instagramUrl:
+      typeof obj.instagramUrl === 'string'
+        ? normalizeInstagramUrl(obj.instagramUrl)
+        : '',
+    links: sanitizeLinkList(rawLinks, FIELD_LIMITS.maxAboutLinks),
+    updatedAt: typeof obj.updatedAt === 'number' ? obj.updatedAt : 0,
   };
 }
 
@@ -492,11 +587,13 @@ function readInitialSessionCache(): PublicPortfolioCache {
     photos: null,
     recommendations: null,
     listening: null,
+    about: null,
     timestamps: {
       artworks: 0,
       photos: 0,
       recommendations: 0,
       listening: 0,
+      about: 0,
     },
   };
   if (typeof window === 'undefined') return empty;
@@ -515,12 +612,17 @@ function readInitialSessionCache(): PublicPortfolioCache {
         typeof parsed.listening.listenbrainzUsername === 'string'
           ? parsed.listening
           : null,
+      about:
+        parsed.about && typeof parsed.about === 'object'
+          ? normalizeArtistProfileRecord(parsed.about)
+          : null,
       // Marca timestamps como 0 para sempre revalidar em segundo plano após reload da página
       timestamps: {
         artworks: 0,
         photos: 0,
         recommendations: 0,
         listening: 0,
+        about: 0,
       },
     };
   } catch {
@@ -541,6 +643,7 @@ function persistSessionCache(): void {
         photos: publicCache.photos,
         recommendations: publicCache.recommendations,
         listening: publicCache.listening,
+        about: publicCache.about,
       }),
     );
   } catch {
@@ -549,7 +652,7 @@ function persistSessionCache(): void {
 }
 
 function invalidatePublicTopicCache(
-  topic: PortfolioCollectionName | 'listening',
+  topic: PortfolioCollectionName | 'listening' | 'about',
 ): void {
   publicCache.timestamps[topic] = 0;
   notifyTopicChanged(topic);
@@ -579,6 +682,14 @@ export function getCachedListeningSettings(): ListeningSettingsRecord | null {
   return publicCache.listening;
 }
 
+export function hasCachedArtistProfile(): boolean {
+  return publicCache.about !== null;
+}
+
+export function getCachedArtistProfile(): ArtistProfileRecord {
+  return publicCache.about ?? EMPTY_ARTIST_PROFILE;
+}
+
 /**
  * Busca todo o conteúdo público em 1 única requisição paralela (/api/bootstrap)
  * durante a tela de carregamento e pré-aquece as imagens principais no navegador.
@@ -590,10 +701,12 @@ export function prefetchPublicPortfolio(): Promise<void> {
     publicCache.photos !== null &&
     publicCache.recommendations !== null &&
     publicCache.listening !== null &&
+    publicCache.about !== null &&
     now - publicCache.timestamps.artworks < CACHE_FRESH_TTL_MS &&
     now - publicCache.timestamps.photos < CACHE_FRESH_TTL_MS &&
     now - publicCache.timestamps.recommendations < CACHE_FRESH_TTL_MS &&
-    now - publicCache.timestamps.listening < CACHE_FRESH_TTL_MS;
+    now - publicCache.timestamps.listening < CACHE_FRESH_TTL_MS &&
+    now - publicCache.timestamps.about < CACHE_FRESH_TTL_MS;
 
   if (allFresh) {
     return Promise.resolve();
@@ -610,6 +723,7 @@ export function prefetchPublicPortfolio(): Promise<void> {
         photos?: PhotoRecord[];
         recommendations?: RecommendationRecord[];
         listening?: { listenbrainzUsername?: unknown };
+        about?: unknown;
       }>('/api/bootstrap');
 
       const ts = Date.now();
@@ -626,15 +740,18 @@ export function prefetchPublicPortfolio(): Promise<void> {
         typeof data?.listening?.listenbrainzUsername === 'string'
           ? normalizeListenBrainzUsername(data.listening.listenbrainzUsername)
           : '';
+      const about = normalizeArtistProfileRecord(data?.about);
 
       publicCache.artworks = artworks;
       publicCache.photos = photos;
       publicCache.recommendations = recommendations;
       publicCache.listening = { listenbrainzUsername: username };
+      publicCache.about = about;
       publicCache.timestamps.artworks = ts;
       publicCache.timestamps.photos = ts;
       publicCache.timestamps.recommendations = ts;
       publicCache.timestamps.listening = ts;
+      publicCache.timestamps.about = ts;
       persistSessionCache();
 
       // Pré-aquece as primeiras imagens em paralelo enquanto o usuário ainda vê o loading ou navega
@@ -642,6 +759,7 @@ export function prefetchPublicPortfolio(): Promise<void> {
         ...artworks.slice(0, 3).map((a) => a.imageUrl),
         ...photos.slice(0, 4).map((p) => p.imageUrl),
         ...recommendations.slice(0, 6).map((r) => r.coverUrl),
+        ...(about.avatarUrl ? [about.avatarUrl] : []),
       ]);
     } catch {
       // Fallback silencioso: cada página ainda consulta seu endpoint individual
@@ -1391,6 +1509,162 @@ export async function saveListeningSettings(rawUsername: string): Promise<string
 }
 
 // ============================================================================
+// Perfil "Sobre o artista" (público + edição administrativa)
+// ============================================================================
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function validateOptionalContactEmail(email: string): string | null {
+  const trimmed = email.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > FIELD_LIMITS.aboutEmail) {
+    return 'O e-mail de contato excede o limite permitido.';
+  }
+  if (!EMAIL_PATTERN.test(trimmed)) {
+    return 'Informe um endereço de e-mail válido.';
+  }
+  return null;
+}
+
+export function subscribeArtistProfile(
+  onData: (profile: ArtistProfileRecord) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  if (publicCache.about !== null) {
+    onData(publicCache.about);
+  }
+
+  const load = async (forceFresh = false) => {
+    try {
+      if (!forceFresh && bootstrapInFlight) {
+        await bootstrapInFlight;
+        if (!active) return;
+        if (
+          publicCache.about !== null &&
+          Date.now() - publicCache.timestamps.about < CACHE_FRESH_TTL_MS
+        ) {
+          onData(publicCache.about);
+          return;
+        }
+      }
+
+      if (
+        !forceFresh &&
+        publicCache.about !== null &&
+        Date.now() - publicCache.timestamps.about < CACHE_FRESH_TTL_MS
+      ) {
+        return;
+      }
+
+      const data = await apiFetch<unknown>(
+        forceFresh ? '/api/settings/about?fresh=1' : '/api/settings/about',
+        { cache: forceFresh ? 'no-store' : 'default' },
+      );
+      if (!active) return;
+      const normalized = normalizeArtistProfileRecord(data);
+      publicCache.about = normalized;
+      publicCache.timestamps.about = Date.now();
+      persistSessionCache();
+      onData(normalized);
+    } catch (error) {
+      if (!active) return;
+      if (onError) {
+        onError(error instanceof Error ? error : new Error(String(error)));
+      } else {
+        onData(EMPTY_ARTIST_PROFILE);
+      }
+    }
+  };
+
+  void load(false);
+  const unsubscribeTopic = subscribeTopicChange('about', () => {
+    void load(true);
+  });
+
+  return () => {
+    active = false;
+    unsubscribeTopic();
+  };
+}
+
+export interface ArtistProfileInput {
+  displayName: string;
+  role: string;
+  city: string;
+  bio: string;
+  avatarUrl: string;
+  avatarStoragePath: string;
+  avatarWidth: number;
+  avatarHeight: number;
+  contactEmail: string;
+  instagramUrl: string;
+  links: ExternalLinkItem[];
+}
+
+export async function saveArtistProfile(
+  input: ArtistProfileInput,
+  previousAvatarStoragePath?: string,
+): Promise<ArtistProfileRecord> {
+  const emailErr = validateOptionalContactEmail(input.contactEmail);
+  if (emailErr) throw new Error(emailErr);
+
+  const normalizedInstagram = normalizeInstagramUrl(input.instagramUrl);
+  const igErr = validateOptionalHttpsUrl(
+    normalizedInstagram,
+    'O link do Instagram',
+  );
+  if (igErr) throw new Error(igErr);
+
+  const avatarUrl = input.avatarUrl.trim();
+  if (avatarUrl) {
+    const imgErr = validateImageUrl(avatarUrl);
+    if (imgErr) throw new Error(imgErr);
+  }
+
+  const nextStoragePath = avatarUrl
+    ? clampString(input.avatarStoragePath, FIELD_LIMITS.storagePath)
+    : '';
+
+  const payload = {
+    displayName: clampString(input.displayName, FIELD_LIMITS.aboutDisplayName),
+    role: clampString(input.role, FIELD_LIMITS.aboutRole),
+    city: clampString(input.city, FIELD_LIMITS.city),
+    bio: input.bio.trim().slice(0, FIELD_LIMITS.aboutBio),
+    avatarUrl,
+    avatarStoragePath: nextStoragePath,
+    avatarWidth: avatarUrl ? clampDimension(input.avatarWidth || 800) : 0,
+    avatarHeight: avatarUrl ? clampDimension(input.avatarHeight || 800) : 0,
+    contactEmail: clampString(input.contactEmail, FIELD_LIMITS.aboutEmail),
+    instagramUrl: normalizedInstagram,
+    links: sanitizeLinkList(input.links, FIELD_LIMITS.maxAboutLinks),
+  };
+
+  const saved = await apiFetch<ArtistProfileRecord>('/api/settings/about', {
+    method: 'PUT',
+    requireAuth: true,
+    body: payload,
+  });
+
+  if (nextStoragePath) {
+    await syncMediaPublished(nextStoragePath, true);
+  }
+  if (
+    previousAvatarStoragePath &&
+    previousAvatarStoragePath !== nextStoragePath
+  ) {
+    await deleteStoredImageIfPresent(previousAvatarStoragePath);
+  }
+
+  const normalized = normalizeArtistProfileRecord(saved);
+  publicCache.about = normalized;
+  publicCache.timestamps.about = Date.now();
+  persistSessionCache();
+  invalidatePublicTopicCache('about');
+  return normalized;
+}
+
+// ============================================================================
 // Backup completo em JSON (somente administrador autenticado)
 // ============================================================================
 export interface PortfolioBackupPayload {
@@ -1408,6 +1682,7 @@ export interface PortfolioBackupPayload {
   guestbook?: GuestbookEntryRecord[];
   settings: {
     listening: ListeningSettingsRecord;
+    about?: ArtistProfileRecord;
   };
 }
 

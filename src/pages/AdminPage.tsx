@@ -75,6 +75,7 @@ import {
 import { LinksListEditor, MediaPhotosEditor } from '../components/AdminMusicEditors';
 import { ListeningSettingsPanel } from '../components/ListeningSettingsPanel';
 import { AdminSecurityPanel } from '../components/AdminSecurityPanel';
+import { AdminAboutEditor } from '../components/AdminAboutEditor';
 import {
   AdminArtistWizard,
   ARTIST_WIZARD_STEPS,
@@ -89,7 +90,7 @@ interface AdminPageProps {
   onNavigate?: (route: PageRoute) => void;
 }
 
-type AdminTab = PortfolioCollectionName | 'guestbook';
+type AdminTab = PortfolioCollectionName | 'guestbook' | 'about';
 type AdminRecord = ArtworkRecord | PhotoRecord | RecommendationRecord;
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
@@ -113,6 +114,12 @@ const SECTION_TABS: {
     label: 'recados',
     route: '/recados',
     viewLabel: 'Ver recados',
+  },
+  {
+    id: 'about',
+    label: 'sobre',
+    route: '/sobre',
+    viewLabel: 'Ver página Sobre',
   },
 ];
 
@@ -848,7 +855,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   };
 
   const handleReorder = async (visibleIndex: number, delta: -1 | 1) => {
-    if (activeTab === 'guestbook') return;
+    if (activeTab === 'guestbook' || activeTab === 'about') return;
     const itemA = displayedItems[visibleIndex];
     const itemB = displayedItems[visibleIndex + delta];
     if (!itemA || !itemB) return;
@@ -870,7 +877,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     item: AdminRecord,
     nextPublished: boolean,
   ) => {
-    if (activeTab === 'guestbook') return;
+    if (activeTab === 'guestbook' || activeTab === 'about') return;
     try {
       const storagePaths =
         activeTab === 'recommendations'
@@ -1187,11 +1194,12 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   }
 
   // 4) Estúdio remodelado: centralizado, limpo e dinâmico
-  const counts: Record<AdminTab, number> = {
+  const counts: Record<AdminTab, number | null> = {
     artworks: artworks.length,
     photos: photos.length,
     recommendations: recommendations.length,
     guestbook: guestbookEntries.length,
+    about: null,
   };
 
   const addButtonLabel =
@@ -1204,7 +1212,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           : 'novo álbum';
 
   const handlePrimaryAddClick = () => {
-    if (activeTab === 'guestbook') return;
+    if (activeTab === 'guestbook' || activeTab === 'about') return;
     if (activeTab === 'recommendations' && recSubTab === 'artist') {
       openNewArtistWizard();
     } else {
@@ -1390,9 +1398,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               }`}
             >
               <span>{tab.label}</span>
-              <span className="font-sans text-xs tabular-nums opacity-70">
-                {counts[tab.id]}
-              </span>
+              {counts[tab.id] !== null && (
+                <span className="font-sans text-xs tabular-nums opacity-70">
+                  {counts[tab.id]}
+                </span>
+              )}
               {tab.id === 'guestbook' &&
                 guestbookEntries.some((entry) => !entry.published) && (
                   <span
@@ -1492,6 +1502,10 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               );
             })()}
           </div>
+        ) : activeTab === 'about' ? (
+          <span className="text-xs text-[var(--page-ink-soft)]">
+            Perfil público do artista exibido na aba Sobre
+          </span>
         ) : (
           <span className="text-xs tabular-nums text-[var(--page-ink-soft)]">
             {displayedItems.length}{' '}
@@ -1516,7 +1530,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             </button>
           )}
 
-          {activeTab !== 'guestbook' && (
+          {activeTab !== 'guestbook' && activeTab !== 'about' && (
             <button
               type="button"
               onClick={handlePrimaryAddClick}
@@ -1615,7 +1629,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       )}
 
       {/* Lista centralizada e limpa */}
-      {activeTab === 'guestbook' ? (
+      {activeTab === 'about' ? (
+        <AdminAboutEditor onSaved={(msg) => setStatusMessage(msg)} />
+      ) : activeTab === 'guestbook' ? (
         guestbookEntries.length === 0 ? (
           <div className="pr-2 pb-2">
             <SketchBox

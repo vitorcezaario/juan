@@ -154,6 +154,21 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     listenbrainz_username TEXT NOT NULL DEFAULT '',
     updated_at BIGINT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS fr0ggy_artist_profile (
+    id TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT '',
+    city TEXT NOT NULL DEFAULT '',
+    bio TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    avatar_storage_path TEXT NOT NULL DEFAULT '',
+    avatar_width INTEGER NOT NULL DEFAULT 0,
+    avatar_height INTEGER NOT NULL DEFAULT 0,
+    contact_email TEXT NOT NULL DEFAULT '',
+    instagram_url TEXT NOT NULL DEFAULT '',
+    links_json TEXT NOT NULL DEFAULT '[]',
+    updated_at BIGINT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS guestbook_entries (
     id TEXT PRIMARY KEY,
     author TEXT NOT NULL,

@@ -18,6 +18,7 @@ import { ArtesPage } from './pages/ArtesPage';
 import { FotosPage } from './pages/FotosPage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
 import { RecadosPage } from './pages/RecadosPage';
+import { SobrePage } from './pages/SobrePage';
 
 const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
@@ -67,6 +68,12 @@ const ROUTE_SEO: Record<
       'Deixe um bilhete curto ou assinatura desenhada à mão no caderno de recados de fr0ggyArt.',
     robots: 'index, follow',
   },
+  '/sobre': {
+    title: 'Sobre — fr0ggyArt',
+    description:
+      'Conheça o artista por trás de fr0ggyArt, sua trajetória, referências e canais de contato.',
+    robots: 'index, follow',
+  },
 };
 
 function upsertMetaTag(
@@ -90,7 +97,8 @@ function isKnownPublicPath(pathname: string): boolean {
     normalized === '/' ||
     normalized === '/fotos' ||
     normalized === '/recomendacoes' ||
-    normalized === '/recados'
+    normalized === '/recados' ||
+    normalized === '/sobre'
   );
 }
 
@@ -104,6 +112,9 @@ function resolveRoute(pathname: string): PageRoute {
   }
   if (normalized === '/recados') {
     return '/recados';
+  }
+  if (normalized === '/sobre') {
+    return '/sobre';
   }
   return '/';
 }
@@ -425,6 +436,8 @@ function AppShell() {
                 <RecadosPage />
               ) : currentRoute === '/fotos' ? (
                 <FotosPage />
+              ) : currentRoute === '/sobre' ? (
+                <SobrePage onOpenAdmin={handleOpenStudio} />
               ) : (
                 <ArtesPage onOpenAdmin={handleOpenStudio} />
               )}
