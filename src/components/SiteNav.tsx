@@ -24,7 +24,7 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
     <div className="flex w-full flex-col items-center">
       <nav
         aria-label="Páginas do site"
-        className="flex w-full items-center justify-between gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-auto sm:flex-wrap sm:justify-center sm:gap-x-8 sm:gap-y-1 sm:overflow-visible sm:pb-0"
+        className="flex w-full items-center justify-between gap-1 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:w-auto sm:flex-nowrap sm:justify-center sm:gap-x-5 sm:overflow-visible sm:pb-0 md:gap-x-8"
       >
         {NAV_ITEMS.map((item, index) => {
           const isActive = currentRoute === item.route;
@@ -54,7 +54,7 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
                   event.preventDefault();
                   onNavigate(item.route);
                 }}
-                className={`font-sketch sketch-boil-hover relative inline-flex min-h-[38px] shrink-0 items-center px-1 py-1 text-[15px] tracking-[0.01em] whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)] sm:min-h-[44px] sm:px-2.5 sm:py-1.5 sm:text-[23px] sm:tracking-[0.015em] ${
+                className={`font-sketch sketch-boil-hover relative inline-flex min-h-[38px] shrink-0 items-center px-1 py-1 text-[15px] tracking-[0.01em] whitespace-nowrap transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)] sm:min-h-[44px] sm:px-2 sm:py-1.5 sm:text-[19px] md:px-2.5 md:text-[22px] md:tracking-[0.015em] ${
                   isActive
                     ? 'text-[var(--page-ink)]'
                     : 'text-[var(--page-ink-soft)] opacity-60 hover:-rotate-1 hover:text-[var(--page-ink)] hover:opacity-100'

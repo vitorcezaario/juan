@@ -298,15 +298,15 @@ function AppShell() {
         <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
       )}
 
-      <div className="paper-sheet-grain relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-12 sm:pt-9 sm:pb-9">
+      <div className="paper-sheet-grain relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-14 sm:pt-11 sm:pb-10 md:px-16 md:pt-12 md:pb-11">
         {/* Borda animada de folha de caderno em 4 arestas de espessura fixa (nunca sobrepõe as abas em páginas altas) */}
         <NotebookFrame animated={!prefersReducedMotion && !shouldReduceEffects} />
 
         {/* Marca sutil de registro de folha de animação 2D no canto inferior esquerdo */}
-        <CornerRegistrationMark className="bottom-7 left-7" />
+        <CornerRegistrationMark className="bottom-10 left-10 md:bottom-11 md:left-11" />
 
         {!isStudioOpen && (
-          <header className="relative z-10 w-full max-w-[900px] pt-10 sm:px-14 sm:pt-0">
+          <header className="relative z-10 w-full max-w-[900px] pt-10 sm:px-12 sm:pt-0 md:px-14">
             <SiteNav
               currentRoute={currentRoute}
               onNavigate={handleNavigate}
@@ -323,8 +323,8 @@ function AppShell() {
               : currentRoute === '/fotos'
                 ? 'max-w-[1040px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
                 : currentRoute === '/recomendacoes'
-                  ? 'max-w-[1000px] items-start pt-2.5 pb-4 sm:items-center sm:pt-4 sm:pb-6'
-                  : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-4 sm:pb-6'
+                  ? 'max-w-[1000px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
+                  : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
           }`}
         >
           <AnimatePresence mode="wait">

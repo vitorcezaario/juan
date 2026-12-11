@@ -103,6 +103,10 @@
   --noise-blend: screen;
 }
 
+html {
+  scrollbar-gutter: stable;
+}
+
 html,
 body {
   font-family: var(--font-sketch);
@@ -257,39 +261,49 @@ body {
   animation: sketch-line-boil 0.42s steps(1, end) infinite;
 }
 
-/* Respiração sutil de nanquim artesanal (line-boil contido em <0.7px) na borda da folha */
-@keyframes notebook-frame-boil-a {
-  0%, 100% {
-    transform: translate3d(0px, 0px, 0);
+/* Line-boil artesanal em 3 quadros desenhados à mão (flipbook ~3.6 fps sem deslocar layout) */
+@keyframes notebook-boil-f1 {
+  0%, 33.32% {
+    opacity: 1;
   }
-  33% {
-    transform: translate3d(0.35px, -0.45px, 0);
-  }
-  66% {
-    transform: translate3d(-0.35px, 0.4px, 0);
+  33.33%, 100% {
+    opacity: 0;
   }
 }
 
-@keyframes notebook-frame-boil-b {
-  0%, 100% {
-    transform: translate3d(0px, 0px, 0);
+@keyframes notebook-boil-f2 {
+  0%, 33.32% {
+    opacity: 0;
   }
-  33% {
-    transform: translate3d(-0.4px, 0.35px, 0);
+  33.33%, 66.65% {
+    opacity: 1;
   }
-  66% {
-    transform: translate3d(0.4px, -0.35px, 0);
+  66.66%, 100% {
+    opacity: 0;
   }
 }
 
-.notebook-frame-live {
-  animation: notebook-frame-boil-a 1.15s steps(1, end) infinite;
-  will-change: transform;
+@keyframes notebook-boil-f3 {
+  0%, 66.65% {
+    opacity: 0;
+  }
+  66.66%, 100% {
+    opacity: 1;
+  }
 }
 
-.notebook-frame-live-alt {
-  animation: notebook-frame-boil-b 1.35s steps(1, end) infinite;
-  will-change: transform;
+.notebook-boil-f1 {
+  animation: notebook-boil-f1 0.84s steps(1, end) infinite;
+}
+
+.notebook-boil-f2 {
+  opacity: 0;
+  animation: notebook-boil-f2 0.84s steps(1, end) infinite;
+}
+
+.notebook-boil-f3 {
+  opacity: 0;
+  animation: notebook-boil-f3 0.84s steps(1, end) infinite;
 }
 
 /* Extrai o traço de tinta removendo o fundo da foto na tela de carregamento */
@@ -598,10 +612,19 @@ body {
   .film-dust-layer-a,
   .film-dust-layer-b,
   .sketch-boil-hover:hover .sketch-boil-target,
-  .sketch-boil-hover:focus-visible .sketch-boil-target,
-  .notebook-frame-live,
-  .notebook-frame-live-alt {
+  .sketch-boil-hover:focus-visible .sketch-boil-target {
     animation: none;
+  }
+
+  .notebook-boil-f1 {
+    animation: none;
+    opacity: 1;
+  }
+
+  .notebook-boil-f2,
+  .notebook-boil-f3 {
+    animation: none;
+    opacity: 0;
   }
 
   .film-scratch-line-a,
