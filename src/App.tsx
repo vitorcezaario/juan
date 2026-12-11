@@ -297,7 +297,7 @@ function AppShell() {
         <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
       )}
 
-      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-4 pt-3 pb-7 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
+      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
         {/* Borda expressionista de folha de animação/caderno (exibida em tablet/desktop para manter o mobile limpo e aberto) */}
         <svg
           aria-hidden="true"
@@ -374,7 +374,7 @@ function AppShell() {
         <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
 
         {!isStudioOpen && (
-          <header className="relative z-10 w-full max-w-[900px] pt-11 sm:pt-0">
+          <header className="relative z-10 w-full max-w-[900px] pt-10 sm:pt-0">
             <SiteNav
               currentRoute={currentRoute}
               onNavigate={handleNavigate}
@@ -389,10 +389,10 @@ function AppShell() {
             isStudioOpen
               ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
               : currentRoute === '/fotos'
-                ? 'max-w-[1040px] items-center pt-3 pb-4 sm:pt-5 sm:pb-6'
+                ? 'max-w-[1040px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
                 : currentRoute === '/recomendacoes'
-                  ? 'max-w-[1000px] items-center pt-3 pb-4 sm:pt-4 sm:pb-6'
-                  : 'max-w-[900px] items-center pt-3 pb-4 sm:pt-4 sm:pb-6'
+                  ? 'max-w-[1000px] items-start pt-2.5 pb-4 sm:items-center sm:pt-4 sm:pb-6'
+                  : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-4 sm:pb-6'
           }`}
         >
           <AnimatePresence mode="wait">

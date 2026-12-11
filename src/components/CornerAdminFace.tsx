@@ -84,12 +84,12 @@ export function CornerAdminFace({ theme, onOpenAdmin }: CornerAdminFaceProps) {
   const [r, g, b] = THEME_INK_RGB[theme];
 
   return (
-    <div className="absolute top-3.5 left-4 z-30 sm:top-7 sm:left-8">
+    <div className="absolute top-2 left-3 z-30 sm:top-7 sm:left-8">
       <button
         type="button"
         onClick={handleClick}
         aria-label="Acesso do estúdio"
-        className="group inline-flex min-h-[44px] min-w-[44px] cursor-pointer touch-manipulation items-center justify-center border-0 bg-transparent p-0.5 outline-none select-none focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]/35"
+        className="group inline-flex min-h-[40px] min-w-[40px] cursor-pointer touch-manipulation items-center justify-center border-0 bg-transparent p-0.5 outline-none select-none focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]/35 sm:min-h-[44px] sm:min-w-[44px]"
       >
         <motion.div
           key={bounceCount}
@@ -108,7 +108,7 @@ export function CornerAdminFace({ theme, onOpenAdmin }: CornerAdminFaceProps) {
               : { y: 0, rotate: -1.4, scale: 1 }
           }
           transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-          className={`relative w-[30px] origin-bottom transition-opacity duration-150 sm:w-[44px] ${
+          className={`relative w-[26px] origin-bottom transition-opacity duration-150 sm:w-[44px] ${
             isSmiling ? 'opacity-95' : 'opacity-72 group-hover:opacity-92'
           }`}
         >

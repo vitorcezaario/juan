@@ -68,7 +68,7 @@ export function ThemeMenu({
       className={
         isInline
           ? 'relative shrink-0'
-          : 'absolute top-3.5 right-4 z-30 sm:fixed sm:top-6 sm:right-6'
+          : 'absolute top-2 right-3 z-30 sm:fixed sm:top-6 sm:right-6'
       }
     >
       <button
@@ -81,7 +81,7 @@ export function ThemeMenu({
         className={
           isInline
             ? 'sketch-boil-hover inline-flex min-h-[40px] cursor-pointer items-center gap-2 px-2 py-1 text-xs whitespace-nowrap text-[var(--page-ink-soft)] transition-colors duration-150 hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]'
-            : 'sketch-boil-hover inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 opacity-85 shadow-xs transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:bg-transparent sm:opacity-75 sm:shadow-none'
+            : 'sketch-boil-hover inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 opacity-85 shadow-xs transition-all duration-150 hover:scale-105 hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:h-10 sm:w-10 sm:bg-transparent sm:opacity-75 sm:shadow-none'
         }
       >
         <svg
