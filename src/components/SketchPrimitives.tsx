@@ -20,41 +20,132 @@ interface SketchBoxProps {
   bleedHover?: boolean;
 }
 
-const BOX_PATHS: Record<
-  SketchVariant,
-  { primary: string; secondary: string; overshoots: string }
-> = {
+interface BoxEdgePaths {
+  topPrimary: string;
+  topSecondary: string;
+  bottomPrimary: string;
+  bottomSecondary: string;
+  leftPrimary: string;
+  leftSecondary: string;
+  rightPrimary: string;
+  rightSecondary: string;
+  doubleTop: string;
+  doubleBottom: string;
+  doubleLeft: string;
+  doubleRight: string;
+}
+
+/**
+ * Traços feitos à mão livre em faixas de espessura fixa em pixels:
+ * - Arestas externas usam viewBox 1000×8 (horizontal) / 8×1000 (vertical) para que o
+ *   tremor orgânico nunca estique verticalmente sobre o conteúdo em cartões altos no celular.
+ * - A moldura interna dupla usa viewBox 1000×6 / 6×1000 em faixa fixa (~9.5px da borda),
+ *   mantendo cantos cruzados sutis em qualquer proporção de tela.
+ */
+const BOX_EDGE_PATHS: Record<SketchVariant, BoxEdgePaths> = {
   a: {
-    primary:
-      'M 1.1 2.2 C 21 0.6, 48 2.8, 73 1.2 C 86 0.8, 94 2.1, 98.8 1.5 C 99.6 24, 97.9 56, 99.1 81 C 99.3 90, 98.3 95, 98.8 98.3 C 76 99.5, 49 97.4, 24 98.9 C 12 99.1, 5 98.0, 1.5 98.6 C 0.6 74, 2.3 44, 0.9 21 C 0.8 11, 1.6 5, 1.1 2.2 Z',
-    secondary:
-      'M 2.3 3.3 C 28 1.9, 64 3.6, 97.6 2.5 C 98.5 31, 97.2 66, 98.0 97.1 C 70 98.3, 33 96.7, 2.6 97.5 C 1.8 68, 2.9 35, 2.3 3.3',
-    overshoots:
-      'M -0.8 2.4 L 5.2 1.8 M 1.2 -0.6 L 1.6 5.4 M 94.8 1.7 L 100.8 1.3 M 98.6 -0.7 L 99.0 5.3 M 98.6 94.4 L 99.1 100.7 M 94.6 98.4 L 100.7 98.1 M -0.7 98.5 L 5.4 98.8 M 1.3 94.2 L 1.7 100.6',
+    topPrimary:
+      'M 0 2.1 C 180 0.9, 410 3.0, 660 1.4 C 810 0.9, 910 2.5, 1000 1.9',
+    topSecondary:
+      'M 18 3.6 C 260 2.5, 620 4.3, 982 3.2',
+    bottomPrimary:
+      'M 0 6.1 C 210 5.0, 480 7.0, 740 5.4 C 860 5.1, 940 6.4, 1000 5.8',
+    bottomSecondary:
+      'M 18 4.4 C 300 5.4, 670 3.8, 982 4.8',
+    leftPrimary:
+      'M 2.1 0 C 0.9 220, 2.9 510, 1.3 760 C 1.0 870, 2.4 940, 1.9 1000',
+    leftSecondary:
+      'M 3.6 18 C 2.6 310, 4.2 660, 3.2 982',
+    rightPrimary:
+      'M 5.9 0 C 7.0 240, 5.1 540, 6.6 790 C 6.9 890, 5.5 950, 6.0 1000',
+    rightSecondary:
+      'M 4.4 18 C 5.3 330, 3.9 670, 4.8 982',
+    doubleTop:
+      'M 0 2.7 C 240 1.8, 560 3.6, 820 2.2 C 910 1.9, 960 3.0, 1000 2.6',
+    doubleBottom:
+      'M 0 3.4 C 280 4.2, 610 2.4, 860 3.7 C 930 3.9, 970 3.0, 1000 3.3',
+    doubleLeft:
+      'M 2.6 0 C 1.8 290, 3.5 620, 2.2 860 C 2.0 930, 2.9 970, 2.6 1000',
+    doubleRight:
+      'M 3.4 0 C 4.2 270, 2.5 600, 3.8 850 C 4.0 920, 3.0 965, 3.3 1000',
   },
   b: {
-    primary:
-      'M 1.7 1.5 C 26 2.9, 55 0.7, 81 2.3 C 90 2.6, 95 1.4, 98.4 2.0 C 97.6 27, 99.5 58, 98.1 83 C 98.0 91, 99.0 96, 98.4 98.5 C 72 97.2, 46 99.4, 19 97.8 C 10 97.6, 4 98.7, 1.3 97.9 C 2.4 72, 0.7 43, 2.1 19 C 2.2 10, 1.2 4, 1.7 1.5 Z',
-    secondary:
-      'M 2.7 2.6 C 32 3.8, 66 1.8, 97.3 3.0 C 96.8 33, 98.4 67, 97.4 97.3 C 66 96.4, 34 98.2, 2.4 97.0 C 3.2 68, 1.9 36, 2.7 2.6',
-    overshoots:
-      'M -0.6 1.7 L 5.0 2.1 M 1.6 -0.8 L 2.0 5.2 M 94.6 1.9 L 100.6 2.3 M 98.2 -0.6 L 98.5 5.4 M 98.2 94.5 L 98.7 100.6 M 94.4 98.2 L 100.6 98.6 M -0.8 97.8 L 5.1 98.2 M 1.2 94.1 L 1.6 100.5',
+    topPrimary:
+      'M 0 1.8 C 230 3.0, 520 1.0, 780 2.5 C 890 2.8, 950 1.6, 1000 2.1',
+    topSecondary:
+      'M 18 3.2 C 310 4.4, 650 2.4, 982 3.7',
+    bottomPrimary:
+      'M 0 5.7 C 250 6.9, 540 4.9, 800 6.4 C 900 6.7, 955 5.4, 1000 6.0',
+    bottomSecondary:
+      'M 18 4.8 C 330 3.7, 680 5.4, 982 4.3',
+    leftPrimary:
+      'M 1.9 0 C 3.0 250, 1.0 540, 2.5 800 C 2.8 900, 1.5 950, 2.0 1000',
+    leftSecondary:
+      'M 3.3 18 C 4.3 320, 2.5 670, 3.7 982',
+    rightPrimary:
+      'M 6.1 0 C 5.0 260, 6.9 560, 5.4 820 C 5.1 910, 6.4 955, 5.9 1000',
+    rightSecondary:
+      'M 4.7 18 C 3.7 310, 5.4 660, 4.3 982',
+    doubleTop:
+      'M 0 2.5 C 290 3.6, 620 1.8, 860 3.1 C 930 3.3, 970 2.3, 1000 2.6',
+    doubleBottom:
+      'M 0 3.3 C 260 2.4, 590 4.2, 840 2.8 C 920 2.5, 965 3.6, 1000 3.4',
+    doubleLeft:
+      'M 2.5 0 C 3.5 310, 1.8 640, 3.1 870 C 3.3 935, 2.3 970, 2.6 1000',
+    doubleRight:
+      'M 3.3 0 C 2.4 290, 4.1 620, 2.8 860 C 2.6 930, 3.6 970, 3.4 1000',
   },
   c: {
-    primary:
-      'M 1.4 2.4 C 24 1.0, 52 2.4, 78 0.9 C 88 0.7, 94 2.3, 98.7 2.0 C 99.3 30, 97.6 59, 98.9 84 C 99.0 92, 98.1 96, 98.6 97.9 C 74 99.1, 45 97.8, 21 99.0 C 11 99.1, 4 98.2, 1.5 98.7 C 0.8 70, 2.4 42, 1.1 18 C 1.0 10, 1.8 5, 1.4 2.4 Z',
-    secondary:
-      'M 2.5 3.4 C 30 2.1, 70 1.9, 97.7 3.0 C 98.2 37, 97.0 64, 97.6 96.8 C 71 98.0, 29 97.3, 2.4 97.8 C 1.8 68, 2.9 37, 2.5 3.4',
-    overshoots:
-      'M -0.9 2.5 L 4.8 2.0 M 1.3 -0.5 L 1.7 5.5 M 95.0 2.0 L 100.8 1.8 M 98.5 -0.7 L 98.9 5.2 M 98.4 94.3 L 98.8 100.5 M 94.7 97.9 L 100.7 98.2 M -0.7 98.7 L 5.2 98.4 M 1.4 94.5 L 1.8 100.7',
+    topPrimary:
+      'M 0 2.3 C 210 1.1, 490 2.6, 760 1.1 C 870 0.9, 940 2.4, 1000 2.0',
+    topSecondary:
+      'M 18 3.8 C 280 2.6, 680 2.5, 982 3.5',
+    bottomPrimary:
+      'M 0 6.2 C 230 5.1, 510 6.6, 770 5.2 C 880 5.0, 945 6.4, 1000 5.9',
+    bottomSecondary:
+      'M 18 4.2 C 290 5.3, 690 4.6, 982 4.9',
+    leftPrimary:
+      'M 2.2 0 C 1.1 260, 2.8 530, 1.4 790 C 1.1 890, 2.3 945, 1.9 1000',
+    leftSecondary:
+      'M 3.7 18 C 2.5 340, 3.9 650, 3.1 982',
+    rightPrimary:
+      'M 5.8 0 C 6.8 280, 5.1 570, 6.5 830 C 6.8 910, 5.6 955, 6.1 1000',
+    rightSecondary:
+      'M 4.3 18 C 5.4 350, 4.0 660, 4.9 982',
+    doubleTop:
+      'M 0 2.8 C 220 1.9, 540 3.4, 800 2.0 C 895 1.8, 955 2.9, 1000 2.5',
+    doubleBottom:
+      'M 0 3.2 C 250 4.1, 570 2.6, 830 3.9 C 915 4.1, 965 3.1, 1000 3.5',
+    doubleLeft:
+      'M 2.7 0 C 1.9 260, 3.4 580, 2.0 830 C 1.8 915, 2.9 965, 2.5 1000',
+    doubleRight:
+      'M 3.2 0 C 4.1 250, 2.6 580, 3.9 840 C 4.1 920, 3.1 965, 3.5 1000',
   },
   d: {
-    primary:
-      'M 1.9 1.8 C 28 0.5, 57 2.7, 83 1.1 C 91 0.9, 95 2.0, 98.3 1.5 C 99.2 26, 98.0 59, 99.0 82 C 99.2 91, 98.3 95, 98.8 98.5 C 71 97.4, 43 99.3, 18 97.9 C 9 97.8, 4 98.6, 1.3 98.0 C 2.1 71, 0.7 40, 1.7 17 C 1.6 9, 2.2 4, 1.9 1.8 Z',
-    secondary:
-      'M 2.9 2.8 C 33 1.6, 68 3.3, 97.3 2.4 C 98.1 31, 97.5 69, 97.9 97.4 C 68 96.7, 31 98.0, 2.3 97.1 C 2.9 69, 1.8 35, 2.9 2.8',
-    overshoots:
-      'M -0.6 1.9 L 5.1 1.5 M 1.8 -0.7 L 2.2 5.3 M 94.8 1.6 L 100.6 1.2 M 98.2 -0.6 L 98.6 5.3 M 98.6 94.5 L 99.0 100.7 M 94.8 98.4 L 100.8 98.7 M -0.8 97.9 L 5.2 98.3 M 1.2 94.2 L 1.6 100.5',
+    topPrimary:
+      'M 0 1.9 C 260 0.9, 550 2.9, 820 1.3 C 905 1.0, 955 2.2, 1000 1.7',
+    topSecondary:
+      'M 18 3.4 C 320 2.3, 670 4.0, 982 3.1',
+    bottomPrimary:
+      'M 0 5.8 C 270 6.8, 560 4.8, 830 6.3 C 910 6.6, 955 5.4, 1000 6.1',
+    bottomSecondary:
+      'M 18 4.6 C 310 5.5, 680 3.9, 982 4.7',
+    leftPrimary:
+      'M 2.0 0 C 2.9 270, 1.0 570, 2.2 820 C 2.4 910, 1.4 955, 1.8 1000',
+    leftSecondary:
+      'M 3.5 18 C 4.2 310, 2.6 670, 3.4 982',
+    rightPrimary:
+      'M 6.0 0 C 5.1 250, 6.9 560, 5.7 810 C 5.5 905, 6.5 955, 6.1 1000',
+    rightSecondary:
+      'M 4.5 18 C 3.8 320, 5.3 680, 4.6 982',
+    doubleTop:
+      'M 0 2.4 C 270 1.7, 580 3.5, 840 2.1 C 920 1.9, 965 2.9, 1000 2.7',
+    doubleBottom:
+      'M 0 3.5 C 290 4.1, 600 2.5, 850 3.8 C 925 4.0, 965 3.1, 1000 3.2',
+    doubleLeft:
+      'M 2.4 0 C 1.8 280, 3.5 600, 2.1 850 C 1.9 925, 2.9 965, 2.7 1000',
+    doubleRight:
+      'M 3.5 0 C 4.1 290, 2.5 610, 3.8 855 C 4.0 925, 3.1 965, 3.2 1000',
   },
 };
 
@@ -70,7 +161,7 @@ export function SketchBox({
   photoCorners = false,
   bleedHover = false,
 }: SketchBoxProps) {
-  const paths = BOX_PATHS[variant];
+  const edges = BOX_EDGE_PATHS[variant];
 
   return (
     <div
@@ -95,55 +186,187 @@ export function SketchBox({
         />
       )}
 
-      {/* Moldura vetorial expressionista com traço irregular, passadas duplas e cantos ultrapassados */}
-      <svg
-        viewBox="0 0 100 100"
-        preserveAspectRatio="none"
+      {/* Moldura vetorial expressionista em 4 arestas de espessura fixa (nunca invade o conteúdo em telas altas) */}
+      <div
         aria-hidden="true"
-        className="sketch-boil-target pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible"
+        className="sketch-boil-target pointer-events-none absolute inset-0 z-20 overflow-visible"
       >
-        <path
-          d={paths.secondary}
-          fill="none"
-          stroke="var(--page-ink-soft)"
-          strokeWidth="1.25"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          opacity="0.34"
-        />
-        <path
-          d={paths.primary}
-          fill="none"
-          stroke="var(--page-ink)"
-          strokeWidth="2.45"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          vectorEffect="non-scaling-stroke"
-          opacity="0.96"
-        />
-        <path
-          d={paths.overshoots}
-          fill="none"
-          stroke="var(--page-ink)"
-          strokeWidth="1.45"
-          strokeLinecap="round"
-          vectorEffect="non-scaling-stroke"
-          opacity="0.65"
-        />
-        {doubleFrame && (
+        {/* Aresta superior */}
+        <svg
+          viewBox="0 0 1000 8"
+          preserveAspectRatio="none"
+          className="absolute top-0 right-[2px] left-[2px] h-[8px] w-[calc(100%-4px)] overflow-visible"
+        >
           <path
-            d="M 4.1 4.9 C 31 3.8, 69 5.5, 95.9 4.5 C 96.5 34, 95.0 67, 95.8 95.2 C 69 96.1, 32 94.3, 4.3 95.4 C 3.6 67, 5.0 34, 4.1 4.9 Z"
+            d={edges.topSecondary}
             fill="none"
             stroke="var(--page-ink-soft)"
-            strokeWidth="1.25"
+            strokeWidth="1.2"
             strokeLinecap="round"
-            strokeLinejoin="round"
             vectorEffect="non-scaling-stroke"
-            opacity="0.52"
+            opacity="0.34"
           />
+          <path
+            d={edges.topPrimary}
+            fill="none"
+            stroke="var(--page-ink)"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.96"
+          />
+        </svg>
+
+        {/* Aresta inferior */}
+        <svg
+          viewBox="0 0 1000 8"
+          preserveAspectRatio="none"
+          className="absolute right-[2px] bottom-0 left-[2px] h-[8px] w-[calc(100%-4px)] overflow-visible"
+        >
+          <path
+            d={edges.bottomSecondary}
+            fill="none"
+            stroke="var(--page-ink-soft)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.34"
+          />
+          <path
+            d={edges.bottomPrimary}
+            fill="none"
+            stroke="var(--page-ink)"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.96"
+          />
+        </svg>
+
+        {/* Aresta esquerda */}
+        <svg
+          viewBox="0 0 8 1000"
+          preserveAspectRatio="none"
+          className="absolute top-[2px] bottom-[2px] left-0 h-[calc(100%-4px)] w-[8px] overflow-visible"
+        >
+          <path
+            d={edges.leftSecondary}
+            fill="none"
+            stroke="var(--page-ink-soft)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.34"
+          />
+          <path
+            d={edges.leftPrimary}
+            fill="none"
+            stroke="var(--page-ink)"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.96"
+          />
+        </svg>
+
+        {/* Aresta direita */}
+        <svg
+          viewBox="0 0 8 1000"
+          preserveAspectRatio="none"
+          className="absolute top-[2px] right-0 bottom-[2px] h-[calc(100%-4px)] w-[8px] overflow-visible"
+        >
+          <path
+            d={edges.rightSecondary}
+            fill="none"
+            stroke="var(--page-ink-soft)"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.34"
+          />
+          <path
+            d={edges.rightPrimary}
+            fill="none"
+            stroke="var(--page-ink)"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            opacity="0.96"
+          />
+        </svg>
+
+        {/* Ultrapasses de caneta em escala fixa nos 4 cantos */}
+        <BoxCornerOvershoot position="tl" />
+        <BoxCornerOvershoot position="tr" />
+        <BoxCornerOvershoot position="br" />
+        <BoxCornerOvershoot position="bl" />
+
+        {/* Moldura interna dupla em faixa fixa (~9.5px da borda), sem esticar em cartões altos */}
+        {doubleFrame && (
+          <>
+            <svg
+              viewBox="0 0 1000 6"
+              preserveAspectRatio="none"
+              className="absolute top-[7px] right-[8px] left-[8px] h-[6px] w-[calc(100%-16px)] overflow-visible"
+            >
+              <path
+                d={edges.doubleTop}
+                fill="none"
+                stroke="var(--page-ink-soft)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                opacity="0.52"
+              />
+            </svg>
+            <svg
+              viewBox="0 0 1000 6"
+              preserveAspectRatio="none"
+              className="absolute right-[8px] bottom-[7px] left-[8px] h-[6px] w-[calc(100%-16px)] overflow-visible"
+            >
+              <path
+                d={edges.doubleBottom}
+                fill="none"
+                stroke="var(--page-ink-soft)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                opacity="0.52"
+              />
+            </svg>
+            <svg
+              viewBox="0 0 6 1000"
+              preserveAspectRatio="none"
+              className="absolute top-[8px] bottom-[8px] left-[7px] h-[calc(100%-16px)] w-[6px] overflow-visible"
+            >
+              <path
+                d={edges.doubleLeft}
+                fill="none"
+                stroke="var(--page-ink-soft)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                opacity="0.52"
+              />
+            </svg>
+            <svg
+              viewBox="0 0 6 1000"
+              preserveAspectRatio="none"
+              className="absolute top-[8px] right-[7px] bottom-[8px] h-[calc(100%-16px)] w-[6px] overflow-visible"
+            >
+              <path
+                d={edges.doubleRight}
+                fill="none"
+                stroke="var(--page-ink-soft)"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+                opacity="0.52"
+              />
+            </svg>
+          </>
         )}
-      </svg>
+      </div>
 
       {/* Hachuras diagonais rabiscadas nos cantos (ocultas no mobile para visual mais limpo) */}
       {cornerTicks && (
@@ -192,6 +415,48 @@ export function SketchBox({
         {children}
       </div>
     </div>
+  );
+}
+
+const CORNER_OVERSHOOTS: Record<
+  'tl' | 'tr' | 'br' | 'bl',
+  { posClass: string; d: string }
+> = {
+  tl: {
+    posClass: 'top-0 left-0',
+    d: 'M -2.2 2.2 L 7.4 1.9 M 1.9 -2.2 L 2.2 7.4',
+  },
+  tr: {
+    posClass: 'top-0 right-0',
+    d: 'M 4.6 2.0 L 14.2 1.8 M 9.9 -2.2 L 10.2 7.4',
+  },
+  br: {
+    posClass: 'right-0 bottom-0',
+    d: 'M 4.6 10.1 L 14.2 9.8 M 9.8 4.6 L 10.2 14.2',
+  },
+  bl: {
+    posClass: 'bottom-0 left-0',
+    d: 'M -2.2 9.9 L 7.4 10.2 M 1.8 4.6 L 2.2 14.2',
+  },
+};
+
+function BoxCornerOvershoot({ position }: { position: 'tl' | 'tr' | 'br' | 'bl' }) {
+  const { posClass, d } = CORNER_OVERSHOOTS[position];
+  return (
+    <svg
+      viewBox="0 0 12 12"
+      aria-hidden="true"
+      className={`pointer-events-none absolute h-[12px] w-[12px] overflow-visible ${posClass}`}
+      fill="none"
+    >
+      <path
+        d={d}
+        stroke="var(--page-ink)"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+        opacity="0.65"
+      />
+    </svg>
   );
 }
 

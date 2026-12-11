@@ -95,13 +95,13 @@ export function SobrePage({ onOpenAdmin }: SobrePageProps) {
       className="mx-auto flex w-full max-w-[780px] flex-col items-center px-0.5 py-2 sm:px-2 sm:py-4"
     >
       {/* Palco principal do artista — destaque central da página */}
-      <div className="w-full sm:pr-2 sm:pb-2">
+      <div className="w-full pr-2 pb-2">
         <SketchBox
           variant="b"
           doubleFrame
           cornerTicks
           crosshatchShadow
-          contentClassName="px-5 py-7 sm:px-12 sm:py-11"
+          contentClassName="px-6 py-8 sm:px-12 sm:py-11"
         >
           {loading && !hasArtistContent ? (
             <div className="flex min-h-[260px] items-center justify-center">
@@ -200,7 +200,7 @@ export function SobrePage({ onOpenAdmin }: SobrePageProps) {
                         />
                       </div>
 
-                      <p className="whitespace-pre-line text-left text-[14.5px] leading-[1.82] text-[var(--page-ink)] sm:text-[15.5px]">
+                      <p className="break-words whitespace-pre-line text-left text-[14.5px] leading-[1.82] text-[var(--page-ink)] sm:text-[15.5px]">
                         {profile.bio}
                       </p>
                     </>
@@ -225,26 +225,28 @@ export function SobrePage({ onOpenAdmin }: SobrePageProps) {
                         href={safeInstagram}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="font-sketch inline-flex min-h-[40px] items-center gap-1.5 border border-[var(--page-ink)]/55 bg-[var(--page-surface-inner)]/55 px-3.5 py-1.5 text-[15px] text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                        className="font-sketch inline-flex min-h-[40px] max-w-full items-center gap-1.5 border border-[var(--page-ink)]/55 bg-[var(--page-surface-inner)]/55 px-3.5 py-1.5 text-[15px] text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
                       >
                         <Instagram
-                          className="h-3.5 w-3.5 opacity-80"
+                          className="h-3.5 w-3.5 shrink-0 opacity-80"
                           aria-hidden="true"
                         />
-                        <span>{formatInstagramHandle(safeInstagram)}</span>
+                        <span className="truncate">
+                          {formatInstagramHandle(safeInstagram)}
+                        </span>
                       </a>
                     )}
 
                     {safeEmail && (
                       <a
                         href={`mailto:${safeEmail}`}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                        className="inline-flex min-h-[40px] max-w-full items-center gap-1.5 border border-[var(--page-ink)]/40 bg-[var(--page-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
                       >
                         <Mail
-                          className="h-3.5 w-3.5 opacity-75"
+                          className="h-3.5 w-3.5 shrink-0 opacity-75"
                           aria-hidden="true"
                         />
-                        <span>{safeEmail}</span>
+                        <span className="break-all">{safeEmail}</span>
                       </a>
                     )}
 
@@ -254,11 +256,11 @@ export function SobrePage({ onOpenAdmin }: SobrePageProps) {
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex min-h-[40px] items-center gap-1 border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                        className="inline-flex min-h-[40px] max-w-full items-center gap-1 border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3.5 py-1.5 text-xs font-medium text-[var(--page-ink)] transition-colors hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
                       >
-                        <span>{item.label}</span>
+                        <span className="truncate">{item.label}</span>
                         <ArrowUpRight
-                          className="h-3.5 w-3.5 opacity-70"
+                          className="h-3.5 w-3.5 shrink-0 opacity-70"
                           aria-hidden="true"
                         />
                       </a>
