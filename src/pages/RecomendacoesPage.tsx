@@ -113,7 +113,7 @@ export function RecomendacoesPage() {
   useEffect(() => {
     if (isSearchOpen) {
       const raf = window.requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
+        searchInputRef.current?.focus({ preventScroll: true });
       });
       return () => window.cancelAnimationFrame(raf);
     }
@@ -163,23 +163,36 @@ export function RecomendacoesPage() {
     [searchQuery],
   );
 
+  const matchesSearch = (item: BandDossierSlot, query: string): boolean => {
+    const searchableParts = [
+      item.artist,
+      item.album,
+      item.city,
+      item.year,
+      item.members,
+      item.note,
+      ...(item.discography ?? []).map((d) => d.title),
+    ];
+    return searchableParts.some(
+      (part) => part && normalizeSearchText(part).includes(query),
+    );
+  };
+
   const filteredSlots = useMemo(() => {
     if (!normalizedQuery) return categorySlots;
-    return categorySlots.filter((item) => {
-      const searchableParts = [
-        item.artist,
-        item.album,
-        item.city,
-        item.year,
-        item.members,
-        item.note,
-        ...(item.discography ?? []).map((d) => d.title),
-      ];
-      return searchableParts.some(
-        (part) => part && normalizeSearchText(part).includes(normalizedQuery),
-      );
-    });
+    return categorySlots.filter((item) => matchesSearch(item, normalizedQuery));
   }, [categorySlots, normalizedQuery]);
+
+  const otherCategory: RecommendationCategory =
+    activeCategory === 'album' ? 'artist' : 'album';
+  const otherCategorySlots =
+    otherCategory === 'album' ? albumSlots : artistSlots;
+  const otherCategoryMatchCount = useMemo(() => {
+    if (!normalizedQuery) return 0;
+    return otherCategorySlots.filter((item) =>
+      matchesSearch(item, normalizedQuery),
+    ).length;
+  }, [normalizedQuery, otherCategorySlots]);
 
   const totalPages = Math.max(
     1,
@@ -223,13 +236,15 @@ export function RecomendacoesPage() {
   };
 
   const handleToggleSearch = () => {
-    setIsSearchOpen((open) => {
-      if (open && searchQuery.trim()) {
+    if (isSearchOpen) {
+      setIsSearchOpen(false);
+      if (searchQuery) {
         setSearchQuery('');
         setCurrentPage(1);
       }
-      return !open;
-    });
+      return;
+    }
+    setIsSearchOpen(true);
   };
 
   const handlePageChange = (nextPage: number) => {
@@ -280,11 +295,11 @@ export function RecomendacoesPage() {
         ref={stageTopRef}
         className="flex w-full max-w-[740px] scroll-mt-10 flex-col items-center"
       >
-        <div className="relative mb-3 flex w-full items-center justify-center px-1 sm:px-2">
+        <div className="relative mb-3 flex w-full items-center justify-center px-11 sm:px-12">
           <div
             role="tablist"
             aria-label="Tipo de recomendação"
-            className="flex items-center justify-center gap-8 sm:gap-24"
+            className="flex items-center justify-center gap-5 sm:gap-24"
           >
             {RECOMMENDATION_TABS.map((tab) => {
               const isActive = activeCategory === tab.id;
@@ -403,21 +418,23 @@ export function RecomendacoesPage() {
                   ? { opacity: 0 }
                   : { opacity: 0, height: 0, y: -4 }
               }
-              transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className="mb-3 w-full max-w-[440px] overflow-hidden px-2"
             >
-              <div className="relative flex items-center gap-2 pb-1.5">
-                <SketchSearchIcon
-                  className="h-4 w-4 shrink-0 text-[var(--page-ink-soft)] opacity-70"
-                  aria-hidden="true"
-                />
+              <div className="relative flex items-center gap-2 pt-0.5 pb-2.5">
+                <SketchSearchIcon className="h-4 w-4 shrink-0 text-[var(--page-ink-soft)] opacity-70" />
                 <input
                   ref={searchInputRef}
-                  type="search"
+                  type="text"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={searchQuery}
                   onChange={(e) => handleSearchChange(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') {
+                      e.preventDefault();
                       if (searchQuery) {
                         handleSearchChange('');
                       } else {
@@ -435,7 +452,7 @@ export function RecomendacoesPage() {
                       ? 'Buscar álbuns recomendados'
                       : 'Buscar artistas recomendados'
                   }
-                  className="font-sketch w-full bg-transparent text-[16px] text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/55 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+                  className="font-sketch w-full appearance-none bg-transparent text-[16px] leading-normal text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/55 focus:outline-none"
                 />
                 {hasActiveSearch && (
                   <span className="shrink-0 font-sans text-[11px] tabular-nums text-[var(--page-ink-soft)]">
@@ -447,13 +464,13 @@ export function RecomendacoesPage() {
                   onClick={() => {
                     if (searchQuery) {
                       handleSearchChange('');
-                      searchInputRef.current?.focus();
+                      searchInputRef.current?.focus({ preventScroll: true });
                     } else {
                       setIsSearchOpen(false);
                     }
                   }}
                   aria-label={searchQuery ? 'Limpar busca' : 'Fechar busca'}
-                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                  className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
                 >
                   <svg
                     viewBox="0 0 16 16"
@@ -475,7 +492,7 @@ export function RecomendacoesPage() {
                   viewBox="0 0 400 8"
                   preserveAspectRatio="none"
                   aria-hidden="true"
-                  className="pointer-events-none absolute right-0 bottom-0 left-0 h-[6px] w-full overflow-visible"
+                  className="pointer-events-none absolute right-0 bottom-0.5 left-0 h-[6px] w-full overflow-visible"
                 >
                   <path
                     d="M 2 4.4 C 102 2.4, 212 6.0, 314 3.5 C 352 2.7, 378 5.2, 398 4.1"
@@ -516,7 +533,7 @@ export function RecomendacoesPage() {
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={`${activeCategory}-${safePage}-${hasActiveSearch ? normalizedQuery : 'all'}`}
+                key={`${activeCategory}-${safePage}`}
                 initial={
                   prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 6 }
                 }
@@ -556,7 +573,7 @@ export function RecomendacoesPage() {
                     </div>
                   </div>
                 ) : paginatedSlots.length === 0 ? (
-                  <div className="mx-auto flex max-w-[340px] flex-col items-center gap-3 py-10 text-center">
+                  <div className="mx-auto flex max-w-[360px] flex-col items-center gap-3 py-10 text-center">
                     <p className="font-sketch text-xl text-[var(--page-ink)]">
                       {activeCategory === 'album'
                         ? `nenhum álbum encontrado para "${searchQuery.trim()}"`
@@ -569,13 +586,31 @@ export function RecomendacoesPage() {
                         dashed
                       />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleSearchChange('')}
-                      className="font-sketch cursor-pointer px-3 py-1 text-base text-[var(--page-accent)] underline underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-                    >
-                      limpar busca
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+                      {otherCategoryMatchCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleCategoryChange(otherCategory)}
+                          className="font-sketch cursor-pointer px-2 py-1 text-base text-[var(--page-ink)] underline underline-offset-4 transition-colors hover:text-[var(--page-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                        >
+                          ver {otherCategoryMatchCount}{' '}
+                          {otherCategoryMatchCount === 1
+                            ? 'resultado'
+                            : 'resultados'}{' '}
+                          em {otherCategory === 'album' ? 'álbuns' : 'artistas'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSearchChange('');
+                          searchInputRef.current?.focus({ preventScroll: true });
+                        }}
+                        className="font-sketch cursor-pointer px-2 py-1 text-base text-[var(--page-accent)] underline underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                      >
+                        limpar busca
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className={gridContainerClass}>

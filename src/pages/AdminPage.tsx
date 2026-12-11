@@ -536,6 +536,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         rec.year,
         rec.members,
         rec.note,
+        ...(rec.discography ?? []).map((d) => d.title),
       ];
       return fields.some(
         (field) =>
@@ -1956,11 +1957,21 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   aria-hidden="true"
                 />
                 <input
-                  type="search"
+                  type="text"
+                  inputMode="search"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={adminRecSearch}
                   onChange={(e) => {
                     setAdminRecSearch(e.target.value);
                     setAdminRecPage(1);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && adminRecSearch) {
+                      e.preventDefault();
+                      setAdminRecSearch('');
+                      setAdminRecPage(1);
+                    }
                   }}
                   placeholder={
                     recSubTab === 'artist'
@@ -1972,7 +1983,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       ? 'Filtrar artistas cadastrados'
                       : 'Filtrar álbuns cadastrados'
                   }
-                  className="w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] py-1.5 pr-8 pl-8 text-xs text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/60 focus:border-[var(--page-ink)] focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+                  className="w-full appearance-none border border-[var(--page-ink)]/30 bg-[var(--page-surface)] py-1.5 pr-8 pl-8 text-xs text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/60 focus:border-[var(--page-ink)] focus:outline-none"
                 />
                 {adminRecSearch && (
                   <button
