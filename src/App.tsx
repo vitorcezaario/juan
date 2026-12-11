@@ -23,7 +23,11 @@ const AdminPage = lazy(() =>
   import('./pages/AdminPage').then((mod) => ({ default: mod.AdminPage })),
 );
 
-type AppRoute = PageRoute | '/admin';
+const STUDIO_SEO = {
+  title: 'Estúdio — fr0ggyArt',
+  description: 'Painel administrativo privado do portfólio fr0ggyArt.',
+  robots: 'noindex, nofollow',
+} as const;
 
 const THEME_STORAGE_KEY = 'fr0ggyart-theme';
 
@@ -36,7 +40,7 @@ const THEME_META_COLORS: Record<SiteTheme, string> = {
 };
 
 const ROUTE_SEO: Record<
-  AppRoute,
+  PageRoute,
   { title: string; description: string; robots: string }
 > = {
   '/': {
@@ -63,11 +67,6 @@ const ROUTE_SEO: Record<
       'Deixe um bilhete curto ou assinatura desenhada à mão no caderno de recados de fr0ggyArt.',
     robots: 'index, follow',
   },
-  '/admin': {
-    title: 'Estúdio — fr0ggyArt',
-    description: 'Painel administrativo privado do portfólio fr0ggyArt.',
-    robots: 'noindex, nofollow',
-  },
 };
 
 function upsertMetaTag(
@@ -85,11 +84,18 @@ function upsertMetaTag(
   el.setAttribute('content', content);
 }
 
-function resolveRoute(pathname: string): AppRoute {
+function isKnownPublicPath(pathname: string): boolean {
   const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (normalized === '/admin') {
-    return '/admin';
-  }
+  return (
+    normalized === '/' ||
+    normalized === '/fotos' ||
+    normalized === '/recomendacoes' ||
+    normalized === '/recados'
+  );
+}
+
+function resolveRoute(pathname: string): PageRoute {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
   if (normalized === '/fotos') {
     return '/fotos';
   }
@@ -135,24 +141,28 @@ export default function App() {
 function AppShell() {
   const prefersReducedMotion = useReducedMotion();
   const { shouldReduceEffects } = useEffectsPreference();
-  const [currentRoute, setCurrentRoute] = useState<AppRoute>(() =>
+  const [currentRoute, setCurrentRoute] = useState<PageRoute>(() =>
     resolveRoute(window.location.pathname),
   );
-  const [isLoading, setIsLoading] = useState(
-    () => resolveRoute(window.location.pathname) !== '/admin',
-  );
+  const [isStudioOpen, setIsStudioOpen] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
 
-  const isAdminRoute = currentRoute === '/admin';
+  // Redireciona silenciosamente caminhos não públicos (incluindo /admin) para /
+  useEffect(() => {
+    if (!isKnownPublicPath(window.location.pathname)) {
+      window.history.replaceState(null, '', '/');
+    }
+  }, []);
 
   useEffect(() => {
-    if (isAdminRoute) {
+    if (isStudioOpen) {
       stopPreviewAudio();
     }
-  }, [isAdminRoute]);
+  }, [isStudioOpen]);
 
   useEffect(() => {
-    const seo = ROUTE_SEO[currentRoute];
+    const seo = isStudioOpen ? STUDIO_SEO : ROUTE_SEO[currentRoute];
     document.title = seo.title;
     upsertMetaTag('meta[name="description"]', 'name', 'description', seo.description);
     upsertMetaTag('meta[name="robots"]', 'name', 'robots', seo.robots);
@@ -171,16 +181,18 @@ function AppShell() {
       seo.description,
     );
 
-    const canonicalUrl = `${window.location.origin}${currentRoute === '/' ? '/' : currentRoute}`;
-    upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
-    let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
-    if (!canonicalLink) {
-      canonicalLink = document.createElement('link');
-      canonicalLink.setAttribute('rel', 'canonical');
-      document.head.appendChild(canonicalLink);
+    if (!isStudioOpen) {
+      const canonicalUrl = `${window.location.origin}${currentRoute === '/' ? '/' : currentRoute}`;
+      upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
+      let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+      if (!canonicalLink) {
+        canonicalLink = document.createElement('link');
+        canonicalLink.setAttribute('rel', 'canonical');
+        document.head.appendChild(canonicalLink);
+      }
+      canonicalLink.setAttribute('href', canonicalUrl);
     }
-    canonicalLink.setAttribute('href', canonicalUrl);
-  }, [currentRoute]);
+  }, [currentRoute, isStudioOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -201,6 +213,10 @@ function AppShell() {
 
   useEffect(() => {
     const handlePopState = () => {
+      if (!isKnownPublicPath(window.location.pathname)) {
+        window.history.replaceState(null, '', '/');
+      }
+      setIsStudioOpen(false);
       setCurrentRoute(resolveRoute(window.location.pathname));
     };
 
@@ -209,14 +225,27 @@ function AppShell() {
   }, []);
 
   const handleNavigate = useCallback(
-    (route: AppRoute) => {
-      if (route === currentRoute) return;
-      window.history.pushState(null, '', route);
-      setCurrentRoute(route);
+    (route: PageRoute) => {
+      setIsStudioOpen(false);
+      if (route !== currentRoute) {
+        window.history.pushState(null, '', route);
+        setCurrentRoute(route);
+      }
       window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
     },
     [currentRoute],
   );
+
+  const handleOpenStudio = useCallback(() => {
+    stopPreviewAudio();
+    setIsStudioOpen(true);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, []);
+
+  const handleCloseStudio = useCallback(() => {
+    setIsStudioOpen(false);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, []);
 
   const handleLoadingComplete = useCallback(() => {
     setIsLoading(false);
@@ -244,11 +273,11 @@ function AppShell() {
       <div aria-hidden="true" className="site-noise-overlay" />
       {!shouldReduceEffects && <FilmScratchOverlay />}
 
-      {/* Rostinho discreto no canto superior esquerdo: sorri ao clicar e abre o /admin com clique duplo */}
-      {!isLoading && !isAdminRoute && (
+      {/* Rostinho discreto no canto superior esquerdo: sorri ao clicar e abre o estúdio em memória com clique duplo */}
+      {!isLoading && !isStudioOpen && (
         <CornerAdminFace
           theme={theme}
-          onOpenAdmin={() => handleNavigate('/admin')}
+          onOpenAdmin={handleOpenStudio}
         />
       )}
 
@@ -333,7 +362,7 @@ function AppShell() {
         {/* Marca sutil de registro de folha de animação 2D no canto inferior esquerdo */}
         <CornerRegistrationMark className="bottom-5 left-5 sm:bottom-6 sm:left-6" />
 
-        {!isAdminRoute && (
+        {!isStudioOpen && (
           <header className="relative z-10 w-full max-w-[900px] pt-11 sm:pt-0">
             <SiteNav
               currentRoute={currentRoute}
@@ -346,7 +375,7 @@ function AppShell() {
           id="conteudo-principal"
           tabIndex={-1}
           className={`relative z-10 flex w-full flex-1 justify-center focus:outline-none ${
-            isAdminRoute
+            isStudioOpen
               ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
               : currentRoute === '/fotos'
                 ? 'max-w-[1040px] items-center pt-3 sm:pt-5'
@@ -357,7 +386,7 @@ function AppShell() {
         >
           <AnimatePresence mode="wait">
             <motion.div
-              key={currentRoute}
+              key={isStudioOpen ? 'studio' : currentRoute}
               initial={
                 prefersReducedMotion || shouldReduceEffects
                   ? { opacity: 0 }
@@ -372,7 +401,7 @@ function AppShell() {
               transition={{ duration: 0.12, ease: [0.16, 1, 0.3, 1] }}
               className="w-full"
             >
-              {currentRoute === '/admin' ? (
+              {isStudioOpen ? (
                 <Suspense
                   fallback={
                     <section
@@ -386,7 +415,7 @@ function AppShell() {
                   }
                 >
                   <AdminPage
-                    onBackToSite={() => handleNavigate('/')}
+                    onBackToSite={handleCloseStudio}
                     onNavigate={(route) => handleNavigate(route)}
                   />
                 </Suspense>
@@ -397,14 +426,14 @@ function AppShell() {
               ) : currentRoute === '/fotos' ? (
                 <FotosPage />
               ) : (
-                <ArtesPage onOpenAdmin={() => handleNavigate('/admin')} />
+                <ArtesPage onOpenAdmin={handleOpenStudio} />
               )}
             </motion.div>
           </AnimatePresence>
         </main>
 
         {/* Rodapé discreto com miniplayer de vinil e botão de pausar efeitos */}
-        {!isLoading && !isAdminRoute && (
+        {!isLoading && !isStudioOpen && (
           <SiteFooter
             currentRoute={currentRoute}
             onNavigate={handleNavigate}

@@ -1013,15 +1013,15 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     ? 'criar acesso do estúdio'
                     : 'estúdio / admin'}
               </h1>
-              <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-                {mfaRequired
-                  ? useRecoveryMode
-                    ? 'Digite um dos seus códigos de recuperação de uso único (formato XXXX-XXXX).'
-                    : 'Abra seu aplicativo autenticador e digite o código atual de 6 dígitos.'
-                  : isFirstRunSetup
-                    ? 'Primeiro acesso: defina um usuário e uma senha forte para proteger o painel do portfólio.'
-                    : 'Acesso exclusivo do artista para subir e organizar artes, fotos e recomendações.'}
-              </p>
+              {(mfaRequired || isFirstRunSetup) && (
+                <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
+                  {mfaRequired
+                    ? useRecoveryMode
+                      ? 'Digite um dos seus códigos de recuperação de uso único (formato XXXX-XXXX).'
+                      : 'Abra seu aplicativo autenticador e digite o código atual de 6 dígitos.'
+                    : 'Primeiro acesso: defina um usuário e uma senha forte para proteger o painel do portfólio.'}
+                </p>
+              )}
             </div>
 
             <SketchDivider orientation="horizontal" variant="b" dashed />
