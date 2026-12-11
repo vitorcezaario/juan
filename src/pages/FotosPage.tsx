@@ -17,12 +17,12 @@ import {
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 
 const TILT_PATTERN = [
-  '-rotate-[0.9deg] hover:rotate-0',
-  'rotate-[0.7deg] hover:rotate-0',
-  '-rotate-[0.5deg] hover:rotate-0',
-  'rotate-[0.8deg] hover:rotate-0',
-  '-rotate-[0.7deg] hover:rotate-0',
-  'rotate-[0.6deg] hover:rotate-0',
+  'sm:-rotate-[0.9deg] sm:hover:rotate-0',
+  'sm:rotate-[0.7deg] sm:hover:rotate-0',
+  'sm:-rotate-[0.5deg] sm:hover:rotate-0',
+  'sm:rotate-[0.8deg] sm:hover:rotate-0',
+  'sm:-rotate-[0.7deg] sm:hover:rotate-0',
+  'sm:rotate-[0.6deg] sm:hover:rotate-0',
 ];
 
 const TAPE_PATTERN = [
@@ -162,10 +162,10 @@ export function FotosPage() {
       <h1 className="sr-only">Galeria de fotos — fr0ggyArt</h1>
       {/* Grade de revelações / fotos presas com fita no caderno */}
       <div
-        className={`grid w-full px-1 pt-3 pb-4 ${
+        className={`grid w-full px-0.5 pt-2 pb-3 sm:px-1 sm:pt-3 sm:pb-4 ${
           photos.length === 1
             ? 'max-w-[580px] grid-cols-1'
-            : 'max-w-[980px] grid-cols-1 gap-x-7 gap-y-9 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-10'
+            : 'max-w-[980px] grid-cols-1 gap-x-7 gap-y-7 sm:grid-cols-2 sm:gap-x-8 sm:gap-y-10'
         }`}
       >
         {photos.map((photo, index) => {
@@ -203,7 +203,7 @@ export function FotosPage() {
                   crosshatchShadow
                   bleedHover
                   className="w-full"
-                  contentClassName="flex flex-col p-3.5 pb-3 sm:p-4 sm:pb-3.5"
+                  contentClassName="flex flex-col p-2.5 pb-2.5 sm:p-4 sm:pb-3.5"
                 >
                   <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--page-surface-inner)]/60">
                     <GalleryArtworkImage

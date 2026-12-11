@@ -21,10 +21,10 @@ import {
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
 
 const NOTE_TILT_PATTERN = [
-  '-rotate-[0.65deg] hover:rotate-0',
-  'rotate-[0.55deg] hover:rotate-0',
-  '-rotate-[0.45deg] hover:rotate-0',
-  'rotate-[0.6deg] hover:rotate-0',
+  'sm:-rotate-[0.65deg] sm:hover:rotate-0',
+  'sm:rotate-[0.55deg] sm:hover:rotate-0',
+  'sm:-rotate-[0.45deg] sm:hover:rotate-0',
+  'sm:rotate-[0.6deg] sm:hover:rotate-0',
 ];
 
 function formatGuestbookDate(timestamp: number): string {
@@ -144,7 +144,7 @@ export function RecadosPage() {
           cornerTicks
           crosshatchShadow
           className="w-full"
-          contentClassName="flex min-h-[380px] w-full flex-col gap-6 px-8 py-9 sm:min-h-[450px] sm:px-14 sm:py-12"
+          contentClassName="flex min-h-[340px] w-full flex-col gap-5 px-4 py-6 sm:min-h-[450px] sm:gap-6 sm:px-14 sm:py-12"
         >
           {/* Cabeçalho poético do caderno */}
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -280,7 +280,7 @@ export function RecadosPage() {
 
                 <p
                   id="guestbook-privacy-notice"
-                  className="border-l-2 border-[var(--page-ink)]/30 pl-2.5 text-[11px] leading-relaxed text-[var(--page-ink-soft)]"
+                  className="text-[11px] leading-relaxed text-[var(--page-ink-soft)] opacity-85"
                 >
                   Aviso de privacidade (LGPD): nome, recado e assinatura passam
                   por aprovação para exibição pública neste caderno. Não envie

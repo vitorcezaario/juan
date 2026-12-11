@@ -61,13 +61,13 @@ export function SiteFooter({
   return (
     <footer
       aria-label="Controles do rodapé"
-      className="relative z-20 mt-auto w-full max-w-[900px] pt-6 sm:pt-8"
+      className="relative z-20 mt-auto w-full max-w-[900px] pt-8 sm:pt-10"
     >
       <div className="opacity-35">
         <SketchDivider orientation="horizontal" variant="a" dashed />
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 pt-3.5 sm:pt-4">
         {/* Miniplayer discreto de vinil (aparece suavemente enquanto houver prévia ativa) */}
         <AnimatePresence initial={false}>
           {hasMiniplayer && activeTrack && (

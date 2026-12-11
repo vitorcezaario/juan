@@ -145,13 +145,13 @@ export function SketchBox({
         )}
       </svg>
 
-      {/* Hachuras diagonais rabiscadas nos cantos */}
+      {/* Hachuras diagonais rabiscadas nos cantos (ocultas no mobile para visual mais limpo) */}
       {cornerTicks && (
         <>
           <svg
             viewBox="0 0 24 24"
             aria-hidden="true"
-            className="pointer-events-none absolute top-2 left-2 z-20 h-4 w-4 opacity-55"
+            className="pointer-events-none absolute top-2 left-2 z-20 hidden h-4 w-4 opacity-55 sm:block"
           >
             <path
               d="M 2 10 L 10 2 M 2 16 L 16 2 M 3 21 L 21 3"
@@ -164,7 +164,7 @@ export function SketchBox({
           <svg
             viewBox="0 0 24 24"
             aria-hidden="true"
-            className="pointer-events-none absolute right-2 bottom-2 z-20 h-4 w-4 opacity-55"
+            className="pointer-events-none absolute right-2 bottom-2 z-20 hidden h-4 w-4 opacity-55 sm:block"
           >
             <path
               d="M 22 14 L 14 22 M 22 8 L 8 22 M 21 3 L 3 21"

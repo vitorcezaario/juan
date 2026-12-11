@@ -124,10 +124,10 @@ export function RecomendacoesPage() {
 
   const gridColsClass =
     visibleSlots.length === 1
-      ? 'mx-auto grid w-full max-w-[300px] grid-cols-1 gap-6'
+      ? 'mx-auto grid w-full max-w-[300px] grid-cols-1 gap-5 sm:gap-6'
       : visibleSlots.length === 2
-        ? 'mx-auto grid w-full max-w-[540px] grid-cols-1 gap-6 sm:grid-cols-2'
-        : 'grid w-full grid-cols-2 gap-5 sm:grid-cols-3 sm:gap-6';
+        ? 'mx-auto grid w-full max-w-[540px] grid-cols-2 gap-4 sm:gap-6'
+        : 'grid w-full grid-cols-2 gap-4 sm:grid-cols-3 sm:gap-6';
 
   return (
     <section
@@ -225,7 +225,7 @@ export function RecomendacoesPage() {
             cornerTicks
             crosshatchShadow
             className="w-full"
-            contentClassName="flex min-h-[380px] w-full flex-col justify-center px-8 py-9 sm:min-h-[450px] sm:px-14 sm:py-12"
+            contentClassName="flex min-h-[320px] w-full flex-col justify-center px-4 py-6 sm:min-h-[450px] sm:px-14 sm:py-12"
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
@@ -488,7 +488,7 @@ export function RecomendacoesPage() {
                                 carregando prévia...
                               </p>
                             ) : metaParts.length > 0 ? (
-                              <p className="w-full truncate text-xs text-[var(--page-ink-soft)]">
+                              <p className="hidden w-full truncate text-xs text-[var(--page-ink-soft)] sm:block">
                                 {metaParts.join(' · ')}
                               </p>
                             ) : null}

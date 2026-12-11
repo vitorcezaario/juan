@@ -286,13 +286,13 @@ function AppShell() {
         <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
       )}
 
-      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-5 pt-4 pb-8 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
-        {/* Borda expressionista de folha de animação/caderno contida dentro da aba */}
+      <div className="paper-sheet-grain group/sheet relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-4 pt-3 pb-7 transition-colors duration-200 sm:px-10 sm:pt-5 sm:pb-7">
+        {/* Borda expressionista de folha de animação/caderno (exibida em tablet/desktop para manter o mobile limpo e aberto) */}
         <svg
           aria-hidden="true"
-          viewBox="0 0 1000 1000"
+          viewBox="5 5 990 990"
           preserveAspectRatio="none"
-          className={`pointer-events-none absolute inset-2.5 z-0 h-[calc(100%-20px)] w-[calc(100%-20px)] sm:inset-3.5 sm:h-[calc(100%-28px)] sm:w-[calc(100%-28px)] ${
+          className={`pointer-events-none absolute inset-3.5 z-0 hidden h-[calc(100%-28px)] w-[calc(100%-28px)] overflow-visible sm:block ${
             shouldReduceEffects
               ? ''
               : 'transition-transform duration-300 ease-out group-hover/sheet:scale-[0.996] group-hover/sheet:rotate-[-0.14deg] motion-reduce:transition-none motion-reduce:group-hover/sheet:scale-100 motion-reduce:group-hover/sheet:rotate-0'
@@ -378,10 +378,10 @@ function AppShell() {
             isStudioOpen
               ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
               : currentRoute === '/fotos'
-                ? 'max-w-[1040px] items-center pt-3 sm:pt-5'
+                ? 'max-w-[1040px] items-center pt-3 pb-4 sm:pt-5 sm:pb-6'
                 : currentRoute === '/recomendacoes'
-                  ? 'max-w-[1000px] items-center pt-3 sm:pt-4'
-                  : 'max-w-[900px] items-center pt-3 sm:pt-4'
+                  ? 'max-w-[1000px] items-center pt-3 pb-4 sm:pt-4 sm:pb-6'
+                  : 'max-w-[900px] items-center pt-3 pb-4 sm:pt-4 sm:pb-6'
           }`}
         >
           <AnimatePresence mode="wait">

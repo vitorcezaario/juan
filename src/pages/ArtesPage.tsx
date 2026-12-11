@@ -273,7 +273,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   return (
     <section
       aria-label="Mural de artes"
-      className="flex w-full flex-col items-center gap-5"
+      className="flex w-full flex-col items-center gap-4 sm:gap-5"
     >
       <h1 className="sr-only">Mural de artes — fr0ggyArt</h1>
       {/* Linha principal: seta esquerda + mural adaptável com hachura + seta direita */}
@@ -310,7 +310,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
               label={`Mural de artes, quadro ${safeIndex + 1} de ${total}`}
               className={`w-full ${frameLayout.aspectClass}`}
               contentClassName={`relative min-h-0 h-full w-full overflow-hidden ${
-                activeSlot.imageSrc ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'
+                activeSlot.imageSrc ? 'p-2.5 sm:p-5' : 'p-4 sm:p-7'
               }`}
             >
               <AnimatePresence mode="wait" initial={false} custom={direction}>

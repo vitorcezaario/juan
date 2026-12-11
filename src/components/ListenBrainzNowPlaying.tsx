@@ -210,9 +210,9 @@ export function ListenBrainzNowPlaying() {
       : null;
 
   const cardInner = (
-    <div className="flex items-center gap-3.5">
+    <div className="flex items-center gap-3 sm:gap-3.5">
       {/* Mini capa + vinil desenhado espiando na lateral */}
-      <div className="relative mr-2 h-12 w-12 shrink-0">
+      <div className="relative mr-1.5 h-11 w-11 shrink-0 sm:mr-2 sm:h-12 sm:w-12">
         <div
           aria-hidden="true"
           className={`pointer-events-none absolute top-1/2 right-0 z-0 h-[84%] w-[84%] translate-x-[28%] -translate-y-1/2 ${
@@ -310,12 +310,12 @@ export function ListenBrainzNowPlaying() {
             href={safeCardUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="group/lb block px-3.5 py-2.5 transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+            className="group/lb block px-3 py-2 transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:px-3.5 sm:py-2.5"
           >
             {cardInner}
           </a>
         ) : (
-          <div className="px-3.5 py-2.5">{cardInner}</div>
+          <div className="px-3 py-2 sm:px-3.5 sm:py-2.5">{cardInner}</div>
         )}
       </SketchBox>
     </aside>

@@ -195,7 +195,7 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
           cornerTicks
           crosshatchShadow
           className="paper-sheet-grain w-full"
-          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden px-10 py-11 sm:px-16 sm:py-14"
+          contentClassName="relative flex max-h-[86dvh] flex-col overflow-hidden px-5 py-6 sm:px-16 sm:py-14"
         >
           {/* Barra superior fixa */}
           <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
