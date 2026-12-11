@@ -1,20 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import {
-  SketchArrow,
-  SketchBox,
-  SketchDivider,
-  SketchPaginationDots,
-} from '../components/SketchPrimitives';
+import { useCallback, useEffect, useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
+import { Maximize2 } from 'lucide-react';
+import { SketchBox, SketchDivider } from '../components/SketchPrimitives';
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
+import { PhotoLightbox } from '../components/PhotoLightbox';
 import { TactilePaperTilt } from '../components/TactilePaperTilt';
-import { usePreloadGalleryImages } from '../lib/artworkManifest';
+import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 import {
   getCachedPublishedPhotos,
   subscribePublishedPhotos,
   type PhotoRecord,
 } from '../lib/portfolioData';
-import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 
 const TILT_PATTERN = [
   'sm:-rotate-[0.9deg] sm:hover:rotate-0',
@@ -36,10 +32,11 @@ const TAPE_PATTERN = [
 
 export function FotosPage() {
   const prefersReducedMotion = useReducedMotion();
+  const { shouldReduceEffects } = useEffectsPreference();
+  const reduceMotion = Boolean(prefersReducedMotion || shouldReduceEffects);
   const [photos, setPhotos] = useState<PhotoRecord[]>(getCachedPublishedPhotos);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [direction, setDirection] = useState(1);
-  const touchStartXRef = useRef<number | null>(null);
 
   useEffect(() => {
     return subscribePublishedPhotos(
@@ -55,24 +52,6 @@ export function FotosPage() {
   const total = photos.length;
   const safeSelectedIndex =
     selectedIndex !== null && selectedIndex < total ? selectedIndex : null;
-  const activePhoto =
-    safeSelectedIndex !== null ? photos[safeSelectedIndex] : null;
-
-  useBodyScrollLock(Boolean(activePhoto && safeSelectedIndex !== null));
-
-  const prevIndex =
-    safeSelectedIndex !== null && total > 0
-      ? (safeSelectedIndex - 1 + total) % total
-      : null;
-  const nextIndex =
-    safeSelectedIndex !== null && total > 0
-      ? (safeSelectedIndex + 1) % total
-      : null;
-
-  usePreloadGalleryImages([
-    prevIndex !== null ? photos[prevIndex]?.imageUrl : undefined,
-    nextIndex !== null ? photos[nextIndex]?.imageUrl : undefined,
-  ]);
 
   const openPhoto = useCallback((index: number) => {
     setDirection(1);
@@ -105,42 +84,6 @@ export function FotosPage() {
     },
     [safeSelectedIndex],
   );
-
-  useEffect(() => {
-    if (safeSelectedIndex === null) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        closeLightbox();
-      } else if (event.key === 'ArrowLeft') {
-        goPrev();
-      } else if (event.key === 'ArrowRight') {
-        goNext();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [closeLightbox, goNext, goPrev, safeSelectedIndex]);
-
-  const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
-    touchStartXRef.current = event.touches[0]?.clientX ?? null;
-  };
-
-  const handleTouchEnd = (event: React.TouchEvent<HTMLDivElement>) => {
-    if (touchStartXRef.current === null) return;
-    const endX = event.changedTouches[0]?.clientX ?? touchStartXRef.current;
-    const deltaX = endX - touchStartXRef.current;
-    touchStartXRef.current = null;
-
-    if (Math.abs(deltaX) > 40) {
-      if (deltaX > 0) {
-        goPrev();
-      } else {
-        goNext();
-      }
-    }
-  };
 
   // Enquanto o artista ainda não subiu nenhuma foto real pelo /admin, mantém a página limpa
   if (photos.length === 0) {
@@ -181,19 +124,34 @@ export function FotosPage() {
               onClick={() => openPhoto(index)}
               aria-label={
                 photo.caption
-                  ? `Abrir foto ${frameNumber}: ${photo.caption}`
-                  : `Abrir foto ${frameNumber} de ${total}`
+                  ? `Ampliar foto ${frameNumber}: ${photo.caption}`
+                  : `Ampliar foto ${frameNumber} de ${total}`
               }
               initial={
-                prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 10 }
+                reduceMotion
+                  ? { opacity: 0 }
+                  : {
+                      opacity: 0,
+                      y: 8,
+                      filter:
+                        'brightness(1.14) contrast(0.88) sepia(0.24) blur(2px)',
+                    }
               }
-              animate={{ opacity: 1, y: 0 }}
+              animate={
+                reduceMotion
+                  ? { opacity: 1 }
+                  : {
+                      opacity: 1,
+                      y: 0,
+                      filter: 'brightness(1) contrast(1) sepia(0) blur(0px)',
+                    }
+              }
               transition={{
-                duration: 0.22,
-                delay: prefersReducedMotion ? 0 : Math.min(index, 6) * 0.035,
-                ease: [0.16, 1, 0.3, 1],
+                duration: reduceMotion ? 0.16 : 0.42,
+                delay: reduceMotion ? 0 : Math.min(index, 6) * 0.055,
+                ease: [0.22, 1, 0.36, 1],
               }}
-              className={`group relative w-full cursor-pointer pr-2 pb-2 text-left transition-transform duration-200 ease-out hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[var(--page-ink)] motion-reduce:transform-none ${tiltClass}`}
+              className={`group relative w-full cursor-zoom-in pr-2 pb-2 text-left transition-transform duration-200 ease-out hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[var(--page-ink)] motion-reduce:transform-none ${tiltClass}`}
             >
               <SketchTapeStrip className={tapeClass} />
 
@@ -220,10 +178,18 @@ export function FotosPage() {
                       }
                       className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
                     />
+
+                    {/* Indicação discreta de ampliação ao passar o mouse ou focar */}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#0d0c0c]/72 text-[#f4efe6] opacity-0 backdrop-blur-[2px] transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                    </span>
                   </div>
 
                   <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
-                    <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75">
+                    <span className="font-sketch text-[13px] tracking-[0.06em] text-[var(--page-ink-soft)] opacity-75 tabular-nums">
                       {frameNumber}
                     </span>
 
@@ -248,238 +214,16 @@ export function FotosPage() {
         })}
       </div>
 
-      {/* Visor ampliado (lightbox) */}
-      <AnimatePresence>
-        {activePhoto && safeSelectedIndex !== null && (
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Visualização ampliada da foto ${safeSelectedIndex + 1}`}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            onClick={closeLightbox}
-            className="fixed inset-0 z-40 flex items-center justify-center bg-[var(--page-scrim)] px-4 py-6 backdrop-blur-[2px]"
-          >
-            <motion.div
-              initial={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, y: 12, scale: 0.97, rotate: -0.35 }
-              }
-              animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }}
-              exit={
-                prefersReducedMotion
-                  ? { opacity: 0 }
-                  : { opacity: 0, y: 8, scale: 0.98 }
-              }
-              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              onClick={(event) => event.stopPropagation()}
-              onTouchStart={handleTouchStart}
-              onTouchEnd={handleTouchEnd}
-              className="flex w-full max-w-[960px] flex-col items-center gap-4"
-            >
-              <div className="flex w-full items-center justify-center gap-3 sm:gap-6">
-                {total > 1 && (
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    aria-label="Foto anterior"
-                    className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-transform duration-150 hover:-translate-x-1 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
-                  >
-                    <span className="sketch-boil-target">
-                      <SketchArrow direction="left" />
-                    </span>
-                  </button>
-                )}
-
-                <div className="w-full max-w-[820px] pr-2 pb-2">
-                  <SketchBox
-                    variant={activePhoto.variant}
-                    doubleFrame
-                    cornerTicks
-                    photoCorners
-                    crosshatchShadow
-                    className="paper-sheet-grain w-full"
-                    contentClassName="relative p-4 sm:p-6"
-                  >
-                    <button
-                      type="button"
-                      onClick={closeLightbox}
-                      aria-label="Fechar foto ampliada"
-                      className="group/close absolute top-3.5 right-3.5 z-30 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/90 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-                    >
-                      <svg
-                        viewBox="0 0 24 24"
-                        aria-hidden="true"
-                        className="h-5 w-5 transition-transform duration-150 group-hover/close:rotate-6"
-                        fill="none"
-                      >
-                        <path
-                          d="M 5.5 6.2 L 18.5 18 M 18 5.8 L 5.8 18.2"
-                          stroke="currentColor"
-                          strokeWidth="2.4"
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d="M 6.5 5.4 L 17.6 18.6"
-                          stroke="var(--page-accent)"
-                          strokeWidth="1.2"
-                          strokeLinecap="round"
-                          opacity="0.65"
-                        />
-                      </svg>
-                    </button>
-
-                    <AnimatePresence
-                      mode="wait"
-                      initial={false}
-                      custom={direction}
-                    >
-                      <motion.div
-                        key={activePhoto.id}
-                        custom={direction}
-                        initial={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, x: direction * 20 }
-                        }
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={
-                          prefersReducedMotion
-                            ? { opacity: 0 }
-                            : { opacity: 0, x: direction * -20 }
-                        }
-                        transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                        className="flex flex-col gap-3.5"
-                      >
-                        <div className="flex h-[58dvh] max-h-[72dvh] w-full items-center justify-center overflow-hidden sm:h-[68dvh]">
-                          <GalleryArtworkImage
-                            src={activePhoto.imageUrl}
-                            alt={
-                              activePhoto.alt ||
-                              activePhoto.caption ||
-                              `Foto ${safeSelectedIndex + 1}`
-                            }
-                            width={activePhoto.width}
-                            height={activePhoto.height}
-                            priority
-                            sizes="(max-width: 640px) 94vw, 780px"
-                            className="h-full w-full object-contain"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
-                          <span className="font-sketch text-[14px] tracking-[0.06em] text-[var(--page-ink-soft)]">
-                            {String(safeSelectedIndex + 1).padStart(2, '0')} /{' '}
-                            {String(total).padStart(2, '0')}
-                          </span>
-
-                          {activePhoto.caption ||
-                          activePhoto.location ||
-                          activePhoto.date ? (
-                            <div className="font-sketch flex flex-wrap items-center gap-2 text-[14px] text-[var(--page-ink)]">
-                              {activePhoto.caption && (
-                                <span>{activePhoto.caption}</span>
-                              )}
-                              {activePhoto.location && (
-                                <>
-                                  {activePhoto.caption && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="text-[var(--page-ink-soft)]"
-                                    >
-                                      ·
-                                    </span>
-                                  )}
-                                  <span className="text-[var(--page-ink-soft)]">
-                                    {activePhoto.location}
-                                  </span>
-                                </>
-                              )}
-                              {activePhoto.date && (
-                                <>
-                                  {(activePhoto.caption ||
-                                    activePhoto.location) && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="text-[var(--page-ink-soft)]"
-                                    >
-                                      ·
-                                    </span>
-                                  )}
-                                  <span className="text-[var(--page-ink-soft)]">
-                                    {activePhoto.date}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="w-28 opacity-50">
-                              <SketchDivider
-                                orientation="horizontal"
-                                variant="b"
-                                dashed
-                              />
-                            </div>
-                          )}
-                        </div>
-                      </motion.div>
-                    </AnimatePresence>
-                  </SketchBox>
-                </div>
-
-                {total > 1 && (
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    aria-label="Próxima foto"
-                    className="sketch-boil-hover hidden h-12 w-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-transform duration-150 hover:translate-x-1 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:inline-flex"
-                  >
-                    <span className="sketch-boil-target">
-                      <SketchArrow direction="right" />
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              {total > 1 && (
-                <div className="flex items-center justify-center gap-2 sm:gap-3">
-                  <button
-                    type="button"
-                    onClick={goPrev}
-                    aria-label="Foto anterior"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-                  >
-                    <SketchArrow direction="left" />
-                  </button>
-
-                  <SketchPaginationDots
-                    total={total}
-                    activeIndex={safeSelectedIndex}
-                    onSelect={goTo}
-                    ariaLabel="Selecionar foto"
-                    itemLabel="foto"
-                    maxVisible={7}
-                    className="rounded-full bg-[var(--page-surface)]/85 px-2.5 py-1"
-                    buttonClassName="h-7 w-7 sm:h-8 sm:w-8"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    aria-label="Próxima foto"
-                    className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--page-surface)]/85 text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-surface)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-                  >
-                    <SketchArrow direction="right" />
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Modo de visualização ampliada (lightbox em tela cheia via portal) */}
+      <PhotoLightbox
+        photos={photos}
+        selectedIndex={safeSelectedIndex}
+        direction={direction}
+        onClose={closeLightbox}
+        onPrev={goPrev}
+        onNext={goNext}
+        onSelectIndex={goTo}
+      />
     </section>
   );
 }
