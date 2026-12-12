@@ -28,6 +28,13 @@ const SPRING_CONFIG = {
  * (sem re-renders por pixel), respeita `prefers-reduced-motion` e a pausa manual
  * de efeitos no rodapé, e desliga automaticamente em telas de toque.
  */
+function isTouchOnlyDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
+
 export function TactilePaperTilt({
   children,
   className = '',
@@ -35,6 +42,7 @@ export function TactilePaperTilt({
   paperSheen = true,
 }: TactilePaperTiltProps) {
   const { shouldReduceEffects } = useEffectsPreference();
+  const [disableTilt] = useState<boolean>(isTouchOnlyDevice);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isHovering, setIsHovering] = useState(false);
 
@@ -50,7 +58,7 @@ export function TactilePaperTilt({
 
   const sheenBackground = useMotionTemplate`radial-gradient(circle at ${sheenX}% ${sheenY}%, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 64%)`;
 
-  if (shouldReduceEffects) {
+  if (shouldReduceEffects || disableTilt) {
     return <div className={className}>{children}</div>;
   }
 

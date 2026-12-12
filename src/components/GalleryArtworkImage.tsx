@@ -38,23 +38,58 @@ export function GalleryArtworkImage({
   const onDimensionsLoadedRef = useRef(onDimensionsLoaded);
   onDimensionsLoadedRef.current = onDimensionsLoaded;
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
+  const retryTimerRef = useRef<number | null>(null);
 
-  const isLoaded = Boolean(resolvedUrl && loadedSrc === resolvedUrl);
+  const activeUrl =
+    resolvedUrl && retryNonce > 0 && resolvedUrl.startsWith('/api/media/')
+      ? `${resolvedUrl}${resolvedUrl.includes('?') ? '&' : '?'}r=${retryNonce}`
+      : resolvedUrl;
+
+  const isLoaded = Boolean(activeUrl && loadedSrc === activeUrl);
   const resolvedWidth = width ?? entry?.width;
   const resolvedHeight = height ?? entry?.height;
 
   useEffect(() => {
+    setRetryNonce(0);
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, [resolvedUrl]);
+
+  useEffect(() => {
+    if (!activeUrl) return;
+
     const img = imgRef.current;
-    if (resolvedUrl && img && img.complete && img.naturalWidth > 0) {
-      setLoadedSrc(resolvedUrl);
+    if (img && img.complete && img.naturalWidth > 0) {
+      setLoadedSrc(activeUrl);
       onDimensionsLoadedRef.current?.({
         width: img.naturalWidth,
         height: img.naturalHeight,
       });
+      return;
     }
-  }, [resolvedUrl, entry?.webp]);
 
-  if (!resolvedUrl) {
+    // Garante que uma imagem já carregada em cache no Safari/mobile nunca fique presa em opacity-0
+    const revealFallback = window.setTimeout(() => {
+      setLoadedSrc((prev) => (prev === activeUrl ? prev : activeUrl));
+    }, 900);
+
+    return () => {
+      window.clearTimeout(revealFallback);
+    };
+  }, [activeUrl, entry?.webp]);
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        window.clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, []);
+
+  if (!activeUrl) {
     return <div className={pictureClassName} aria-hidden="true" />;
   }
 
@@ -65,7 +100,7 @@ export function GalleryArtworkImage({
       ) : null}
       <img
         ref={imgRef}
-        src={resolvedUrl}
+        src={activeUrl}
         alt={alt}
         width={resolvedWidth}
         height={resolvedHeight}
@@ -76,7 +111,7 @@ export function GalleryArtworkImage({
         referrerPolicy="no-referrer"
         draggable={false}
         onLoad={(event) => {
-          setLoadedSrc(resolvedUrl);
+          setLoadedSrc(activeUrl);
           const img = event.currentTarget;
           if (img.naturalWidth > 0 && img.naturalHeight > 0) {
             onDimensionsLoaded?.({
@@ -85,8 +120,20 @@ export function GalleryArtworkImage({
             });
           }
         }}
-        onError={() => setLoadedSrc(resolvedUrl)}
-        className={`${className} transition-opacity duration-100 ${
+        onError={() => {
+          if (
+            retryNonce === 0 &&
+            resolvedUrl &&
+            resolvedUrl.startsWith('/api/media/')
+          ) {
+            retryTimerRef.current = window.setTimeout(() => {
+              setRetryNonce(1);
+            }, 650);
+            return;
+          }
+          setLoadedSrc(activeUrl);
+        }}
+        className={`${className} transition-opacity duration-150 ${
           isLoaded ? 'opacity-100' : 'opacity-0'
         }`}
       />

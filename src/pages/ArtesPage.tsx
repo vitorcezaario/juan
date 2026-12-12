@@ -121,10 +121,19 @@ function getAdaptiveMuralFrame(
   };
 }
 
+function isCoarsePointerDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
+
 export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const prefersReducedMotion = useReducedMotion();
   const { shouldReduceEffects } = useEffectsPreference();
+  const [isTouchDevice] = useState<boolean>(isCoarsePointerDevice);
   const reduceMotion = Boolean(prefersReducedMotion || shouldReduceEffects);
+  const disableBlurFilter = reduceMotion || isTouchDevice;
   const { isAdmin } = useAdminAuth();
   const [artworks, setArtworks] = useState<ArtworkRecord[]>(
     getCachedPublishedArtworks,
@@ -311,102 +320,113 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
               bleedHover
               label={`Mural de artes, quadro ${safeIndex + 1} de ${total}`}
               className={`w-full ${frameLayout.aspectClass}`}
-              contentClassName={`relative min-h-0 h-full w-full overflow-hidden ${
-                activeSlot.imageSrc ? 'p-2.5 sm:p-5' : 'p-4 sm:p-7'
-              }`}
+              contentClassName="relative h-full w-full overflow-hidden p-0"
             >
-              <AnimatePresence mode="wait" custom={direction}>
-                <motion.div
-                  key={activeSlot.id}
-                  custom={direction}
-                  initial={
-                    reduceMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          x: direction * 18,
-                          scale: 0.99,
-                          rotate: direction * 0.45,
-                          filter:
-                            'brightness(1.06) contrast(0.91) saturate(0.88) blur(2.2px)',
-                        }
-                  }
-                  animate={
-                    reduceMotion
-                      ? { opacity: 1 }
-                      : {
-                          opacity: 1,
-                          x: 0,
-                          scale: 1,
-                          rotate: 0,
-                          filter:
-                            'brightness(1) contrast(1) saturate(1) blur(0px)',
-                        }
-                  }
-                  exit={
-                    reduceMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          x: direction * -18,
-                          scale: 0.992,
-                          rotate: direction * -0.45,
-                          filter: 'contrast(0.94) blur(1.4px)',
-                        }
-                  }
-                  transition={
-                    reduceMotion
-                      ? { duration: 0.14 }
-                      : {
-                          duration: 0.34,
-                          ease: [0.22, 1, 0.36, 1],
-                          filter: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
-                        }
-                  }
-                  className={`relative flex h-full w-full items-center justify-center overflow-hidden ${
-                    activeSlot.imageSrc ? '' : 'bg-[var(--page-surface-inner)]/55'
-                  }`}
-                >
-                  {activeSlot.imageSrc ? (
-                    <>
-                      <GalleryArtworkImage
-                        src={activeSlot.imageSrc}
-                        alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
-                        width={activeDims.width}
-                        height={activeDims.height}
-                        priority
-                        sizes={frameLayout.sizes}
-                        onDimensionsLoaded={(dims) =>
-                          handleDimensionsLoaded(activeSlot.id, dims)
-                        }
-                        className="h-full w-full object-contain transition-[transform,filter] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.014] group-hover:contrast-[1.03] motion-reduce:transform-none"
-                      />
-                      {/* Brilho sutil de tinta fresca deslizando no hover */}
-                      {!reduceMotion && (
-                        <span
-                          aria-hidden="true"
-                          className="wet-ink-sheen pointer-events-none absolute inset-0"
-                        />
-                      )}
-                      {/* Véu de tinta fresca absorvendo suavemente na revelação da arte */}
-                      {!reduceMotion && (
-                        <motion.span
-                          aria-hidden="true"
-                          initial={{ opacity: 0.42, scale: 0.97 }}
-                          animate={{ opacity: 0, scale: 1.03 }}
-                          transition={{
-                            duration: 0.5,
+              {!hasLoaded && artworks.length === 0 ? (
+                <div className="absolute inset-4 bg-[var(--page-surface-inner)]/55 sm:inset-7" />
+              ) : (
+                <AnimatePresence mode="wait" initial={false} custom={direction}>
+                  <motion.div
+                    key={activeSlot.id}
+                    custom={direction}
+                    initial={
+                      disableBlurFilter
+                        ? {
+                            opacity: 0,
+                            x: reduceMotion ? 0 : direction * 12,
+                          }
+                        : {
+                            opacity: 0,
+                            x: direction * 18,
+                            scale: 0.99,
+                            rotate: direction * 0.45,
+                            filter:
+                              'brightness(1.06) contrast(0.91) saturate(0.88) blur(2.2px)',
+                          }
+                    }
+                    animate={
+                      disableBlurFilter
+                        ? { opacity: 1, x: 0 }
+                        : {
+                            opacity: 1,
+                            x: 0,
+                            scale: 1,
+                            rotate: 0,
+                            filter:
+                              'brightness(1) contrast(1) saturate(1) blur(0px)',
+                          }
+                    }
+                    exit={
+                      disableBlurFilter
+                        ? {
+                            opacity: 0,
+                            x: reduceMotion ? 0 : direction * -12,
+                          }
+                        : {
+                            opacity: 0,
+                            x: direction * -18,
+                            scale: 0.992,
+                            rotate: direction * -0.45,
+                            filter: 'contrast(0.94) blur(1.4px)',
+                          }
+                    }
+                    transition={
+                      disableBlurFilter
+                        ? { duration: reduceMotion ? 0.14 : 0.2, ease: [0.22, 1, 0.36, 1] }
+                        : {
+                            duration: 0.34,
                             ease: [0.22, 1, 0.36, 1],
-                          }}
-                          className="wet-ink-wash-veil pointer-events-none absolute inset-0"
+                            filter: { duration: 0.42, ease: [0.22, 1, 0.36, 1] },
+                          }
+                    }
+                    className={`absolute flex items-center justify-center overflow-hidden ${
+                      activeSlot.imageSrc
+                        ? 'inset-2.5 sm:inset-5'
+                        : 'inset-4 bg-[var(--page-surface-inner)]/55 sm:inset-7'
+                    }`}
+                  >
+                    {activeSlot.imageSrc ? (
+                      <>
+                        <GalleryArtworkImage
+                          src={activeSlot.imageSrc}
+                          alt={activeSlot.alt ?? `Arte ${safeIndex + 1}`}
+                          width={activeDims.width}
+                          height={activeDims.height}
+                          priority
+                          sizes={frameLayout.sizes}
+                          onDimensionsLoaded={(dims) =>
+                            handleDimensionsLoaded(activeSlot.id, dims)
+                          }
+                          pictureClassName="absolute inset-0 flex h-full w-full items-center justify-center"
+                          className="h-full w-full object-contain transition-[transform,filter] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.014] group-hover:contrast-[1.03] motion-reduce:transform-none"
                         />
-                      )}
-                    </>
-                  ) : (
-                    <div className="h-full w-full" />
-                  )}
-                </motion.div>
-              </AnimatePresence>
+                        {/* Brilho sutil de tinta fresca deslizando no hover */}
+                        {!disableBlurFilter && (
+                          <span
+                            aria-hidden="true"
+                            className="wet-ink-sheen pointer-events-none absolute inset-0"
+                          />
+                        )}
+                        {/* Véu de tinta fresca absorvendo suavemente na revelação da arte */}
+                        {!disableBlurFilter && (
+                          <motion.span
+                            aria-hidden="true"
+                            initial={{ opacity: 0.42, scale: 0.97 }}
+                            animate={{ opacity: 0, scale: 1.03 }}
+                            transition={{
+                              duration: 0.5,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                            className="wet-ink-wash-veil pointer-events-none absolute inset-0"
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <div className="h-full w-full" />
+                    )}
+                  </motion.div>
+                </AnimatePresence>
+              )}
             </SketchBox>
           </TactilePaperTilt>
         </div>

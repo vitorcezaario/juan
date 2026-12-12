@@ -224,6 +224,13 @@ function AppShell() {
   }, []);
 
   useEffect(() => {
+    const handlePageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setIsLoading(false);
+        void prefetchPublicPortfolio();
+      }
+    };
+
     const handlePopState = () => {
       if (!isKnownPublicPath(window.location.pathname)) {
         window.history.replaceState(null, '', '/');
@@ -232,8 +239,12 @@ function AppShell() {
       setCurrentRoute(resolveRoute(window.location.pathname));
     };
 
+    window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      window.removeEventListener('popstate', handlePopState);
+    };
   }, []);
 
   const handleNavigate = useCallback(
@@ -272,7 +283,7 @@ function AppShell() {
         Pular para o conteúdo
       </a>
 
-      <AnimatePresence mode="wait">
+      <AnimatePresence>
         {isLoading && (
           <LoadingScreen
             theme={theme}
@@ -327,7 +338,7 @@ function AppShell() {
                   : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
           }`}
         >
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={isStudioOpen ? 'studio' : currentRoute}
               initial={

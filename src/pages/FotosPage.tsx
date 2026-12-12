@@ -30,10 +30,19 @@ const TAPE_PATTERN = [
   'rotate-[1.5deg]',
 ];
 
+function isCoarsePointerDevice(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(hover: none), (pointer: coarse)').matches;
+}
+
 export function FotosPage() {
   const prefersReducedMotion = useReducedMotion();
   const { shouldReduceEffects } = useEffectsPreference();
+  const [isTouchDevice] = useState<boolean>(isCoarsePointerDevice);
   const reduceMotion = Boolean(prefersReducedMotion || shouldReduceEffects);
+  const disableBlurFilter = reduceMotion || isTouchDevice;
   const [photos, setPhotos] = useState<PhotoRecord[]>(getCachedPublishedPhotos);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [direction, setDirection] = useState(1);
@@ -128,8 +137,8 @@ export function FotosPage() {
                   : `Ampliar foto ${frameNumber} de ${total}`
               }
               initial={
-                reduceMotion
-                  ? { opacity: 0 }
+                disableBlurFilter
+                  ? { opacity: 0, y: reduceMotion ? 0 : 6 }
                   : {
                       opacity: 0,
                       y: 8,
@@ -138,8 +147,8 @@ export function FotosPage() {
                     }
               }
               animate={
-                reduceMotion
-                  ? { opacity: 1 }
+                disableBlurFilter
+                  ? { opacity: 1, y: 0 }
                   : {
                       opacity: 1,
                       y: 0,
@@ -147,8 +156,8 @@ export function FotosPage() {
                     }
               }
               transition={{
-                duration: reduceMotion ? 0.16 : 0.42,
-                delay: reduceMotion ? 0 : Math.min(index, 6) * 0.055,
+                duration: disableBlurFilter ? 0.2 : 0.42,
+                delay: disableBlurFilter ? 0 : Math.min(index, 6) * 0.055,
                 ease: [0.22, 1, 0.36, 1],
               }}
               className={`group relative w-full cursor-zoom-in pr-2 pb-2 text-left transition-transform duration-200 ease-out hover:-translate-y-1 focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[var(--page-ink)] motion-reduce:transform-none ${tiltClass}`}
@@ -176,11 +185,12 @@ export function FotosPage() {
                           ? '(max-width: 640px) 92vw, 560px'
                           : '(max-width: 640px) 92vw, 460px'
                       }
+                      pictureClassName="absolute inset-0 block h-full w-full"
                       className="h-full w-full object-cover transition-[transform,filter] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.032] group-hover:contrast-[1.03] group-hover:saturate-[1.05] motion-reduce:transform-none"
                     />
 
                     {/* Brilho úmido suave de tinta fresca deslizando no hover */}
-                    {!reduceMotion && (
+                    {!disableBlurFilter && (
                       <span
                         aria-hidden="true"
                         className="wet-ink-sheen pointer-events-none absolute inset-0"
@@ -188,7 +198,7 @@ export function FotosPage() {
                     )}
 
                     {/* Véu de tinta fresca absorvendo suavemente na revelação inicial */}
-                    {!reduceMotion && (
+                    {!disableBlurFilter && (
                       <motion.span
                         aria-hidden="true"
                         initial={{ opacity: 0.36, scale: 0.98 }}

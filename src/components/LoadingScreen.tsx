@@ -72,8 +72,25 @@ export function LoadingScreen({
     const startTime = performance.now();
     let frameId = 0;
     let completionTimer = 0;
+    let completed = false;
+
+    const finishOnce = () => {
+      if (completed) return;
+      completed = true;
+      cancelAnimationFrame(frameId);
+      window.clearTimeout(completionTimer);
+      window.clearTimeout(hardSafetyTimer);
+      onComplete();
+    };
+
+    // Segurança absoluta: mesmo se requestAnimationFrame for pausado no mobile/webview, o loading conclui
+    const hardSafetyTimer = window.setTimeout(
+      finishOnce,
+      durationMs + (prefersReducedMotion ? 500 : 750),
+    );
 
     const tick = (now: number) => {
+      if (completed) return;
       const elapsed = now - startTime;
       const linear = Math.min(elapsed / durationMs, 1);
 
@@ -91,9 +108,7 @@ export function LoadingScreen({
         frameId = requestAnimationFrame(tick);
       } else {
         completionTimer = window.setTimeout(
-          () => {
-            onComplete();
-          },
+          finishOnce,
           prefersReducedMotion ? 100 : 140,
         );
       }
@@ -102,8 +117,10 @@ export function LoadingScreen({
     frameId = requestAnimationFrame(tick);
 
     return () => {
+      completed = true;
       cancelAnimationFrame(frameId);
       window.clearTimeout(completionTimer);
+      window.clearTimeout(hardSafetyTimer);
     };
   }, [durationMs, onComplete, prefersReducedMotion]);
 

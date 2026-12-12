@@ -634,6 +634,32 @@ function readInitialSessionCache(): PublicPortfolioCache {
 const publicCache: PublicPortfolioCache = readInitialSessionCache();
 let bootstrapInFlight: Promise<void> | null = null;
 
+type PublicCacheTopic = PortfolioCollectionName | 'listening' | 'about';
+const cacheHydratedListeners = new Map<PublicCacheTopic, Set<() => void>>();
+
+function subscribeCacheHydrated(
+  topic: PublicCacheTopic,
+  listener: () => void,
+): () => void {
+  let set = cacheHydratedListeners.get(topic);
+  if (!set) {
+    set = new Set();
+    cacheHydratedListeners.set(topic, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+  };
+}
+
+function notifyCacheHydrated(topic: PublicCacheTopic): void {
+  const set = cacheHydratedListeners.get(topic);
+  if (!set) return;
+  for (const listener of set) {
+    listener();
+  }
+}
+
 function persistSessionCache(): void {
   if (typeof window === 'undefined') return;
   try {
@@ -652,9 +678,7 @@ function persistSessionCache(): void {
   }
 }
 
-function invalidatePublicTopicCache(
-  topic: PortfolioCollectionName | 'listening' | 'about',
-): void {
+function invalidatePublicTopicCache(topic: PublicCacheTopic): void {
   publicCache.timestamps[topic] = 0;
   notifyTopicChanged(topic);
 }
@@ -755,6 +779,13 @@ export function prefetchPublicPortfolio(): Promise<void> {
       publicCache.timestamps.about = ts;
       persistSessionCache();
 
+      // Notifica assinantes já montados (evita tela vazia caso o fetch individual tenha falhado antes do bootstrap)
+      notifyCacheHydrated('artworks');
+      notifyCacheHydrated('photos');
+      notifyCacheHydrated('recommendations');
+      notifyCacheHydrated('listening');
+      notifyCacheHydrated('about');
+
       // Pré-aquece as primeiras imagens em paralelo enquanto o usuário ainda vê o loading ou navega
       preloadImageSources([
         ...artworks.slice(0, 3).map((a) => a.imageUrl),
@@ -786,13 +817,14 @@ function subscribePublicCollection<
   onError?: (error: Error) => void,
 ): () => void {
   let active = true;
+  let retryTimer = 0;
 
   const cached = getCached();
   if (cached !== null) {
     onData(cached);
   }
 
-  const load = async (forceFresh = false) => {
+  const load = async (forceFresh = false, attempt = 0) => {
     try {
       if (!forceFresh && bootstrapInFlight) {
         await bootstrapInFlight;
@@ -812,6 +844,10 @@ function subscribePublicCollection<
         getCached() !== null &&
         Date.now() - publicCache.timestamps[topic] < CACHE_FRESH_TTL_MS
       ) {
+        const current = getCached();
+        if (current !== null) {
+          onData(current);
+        }
         return;
       }
 
@@ -826,18 +862,35 @@ function subscribePublicCollection<
       onData(sorted);
     } catch (error) {
       if (!active) return;
+      if (attempt === 0) {
+        retryTimer = window.setTimeout(() => {
+          if (active) {
+            void load(forceFresh, 1);
+          }
+        }, 850);
+        return;
+      }
       onError?.(error instanceof Error ? error : new Error(String(error)));
     }
   };
 
-  void load(false);
+  void load(false, 0);
   const unsubscribeTopic = subscribeTopicChange(topic, () => {
-    void load(true);
+    void load(true, 0);
+  });
+  const unsubscribeHydrated = subscribeCacheHydrated(topic, () => {
+    if (!active) return;
+    const latest = getCached();
+    if (latest !== null) {
+      onData(latest);
+    }
   });
 
   return () => {
     active = false;
+    window.clearTimeout(retryTimer);
     unsubscribeTopic();
+    unsubscribeHydrated();
   };
 }
 
@@ -1545,12 +1598,13 @@ export function subscribeArtistProfile(
   onError?: (error: Error) => void,
 ): () => void {
   let active = true;
+  let retryTimer = 0;
 
   if (publicCache.about !== null) {
     onData(publicCache.about);
   }
 
-  const load = async (forceFresh = false) => {
+  const load = async (forceFresh = false, attempt = 0) => {
     try {
       if (!forceFresh && bootstrapInFlight) {
         await bootstrapInFlight;
@@ -1569,6 +1623,7 @@ export function subscribeArtistProfile(
         publicCache.about !== null &&
         Date.now() - publicCache.timestamps.about < CACHE_FRESH_TTL_MS
       ) {
+        onData(publicCache.about);
         return;
       }
 
@@ -1584,6 +1639,14 @@ export function subscribeArtistProfile(
       onData(normalized);
     } catch (error) {
       if (!active) return;
+      if (attempt === 0) {
+        retryTimer = window.setTimeout(() => {
+          if (active) {
+            void load(forceFresh, 1);
+          }
+        }, 850);
+        return;
+      }
       if (onError) {
         onError(error instanceof Error ? error : new Error(String(error)));
       } else {
@@ -1592,14 +1655,22 @@ export function subscribeArtistProfile(
     }
   };
 
-  void load(false);
+  void load(false, 0);
   const unsubscribeTopic = subscribeTopicChange('about', () => {
-    void load(true);
+    void load(true, 0);
+  });
+  const unsubscribeHydrated = subscribeCacheHydrated('about', () => {
+    if (!active) return;
+    if (publicCache.about !== null) {
+      onData(publicCache.about);
+    }
   });
 
   return () => {
     active = false;
+    window.clearTimeout(retryTimer);
     unsubscribeTopic();
+    unsubscribeHydrated();
   };
 }
 
