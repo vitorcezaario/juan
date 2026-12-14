@@ -12,6 +12,11 @@ import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
+  MuralIndexModal,
+  matchesArtworkQuery,
+  type MuralIndexItem,
+} from '../components/MuralIndexModal';
+import {
   getCachedPublishedArtworks,
   hasCachedPublishedArtworks,
   subscribePublishedArtworks,
@@ -26,6 +31,7 @@ export interface MuralSlot {
   title?: string;
   width?: number;
   height?: number;
+  createdAt?: number;
 }
 
 interface ArtesPageProps {
@@ -146,7 +152,12 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   >({});
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState(1);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isIndexOpen, setIsIndexOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const touchStartXRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const muralTopRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     return subscribePublishedArtworks(
@@ -161,6 +172,15 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
     );
   }, []);
 
+  useEffect(() => {
+    if (isSearchOpen) {
+      const raf = window.requestAnimationFrame(() => {
+        searchInputRef.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [isSearchOpen]);
+
   const slots = useMemo<MuralSlot[]>(() => {
     if (artworks.length === 0) {
       return hasLoaded ? EMPTY_MURAL_SLOTS : [{ id: 'loading-slot', variant: 'a' }];
@@ -173,15 +193,51 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       title: art.title,
       width: art.width,
       height: art.height,
+      createdAt: art.createdAt,
     }));
   }, [artworks, hasLoaded]);
 
+  const hasPublishedArtworks = artworks.length > 0;
   const total = slots.length;
   const hasMultiple = total > 1;
   const safeIndex = currentIndex % total;
   const activeSlot = slots[safeIndex];
   const prevSlot = slots[(safeIndex - 1 + total) % total];
   const nextSlot = slots[(safeIndex + 1) % total];
+
+  const indexItems = useMemo<MuralIndexItem[]>(() => {
+    if (!hasPublishedArtworks) return [];
+    return slots.map((slot, index) => ({
+      id: slot.id,
+      index,
+      title: slot.title,
+      alt: slot.alt,
+      imageSrc: slot.imageSrc,
+      width: slot.width,
+      height: slot.height,
+      createdAt: slot.createdAt,
+    }));
+  }, [hasPublishedArtworks, slots]);
+
+  const latestArtworkIndex = useMemo(() => {
+    if (indexItems.length === 0) return 0;
+    let bestIdx = indexItems.length - 1;
+    let bestTime = indexItems[bestIdx]?.createdAt ?? 0;
+    for (let i = 0; i < indexItems.length; i += 1) {
+      const t = indexItems[i].createdAt ?? 0;
+      if (t > bestTime) {
+        bestTime = t;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }, [indexItems]);
+
+  const trimmedQuery = searchQuery.trim();
+  const matchingIndexItems = useMemo(() => {
+    if (!trimmedQuery) return [];
+    return indexItems.filter((item) => matchesArtworkQuery(item, trimmedQuery));
+  }, [indexItems, trimmedQuery]);
 
   const activeDims = measuredDims[activeSlot.id] ?? {
     width: activeSlot.width,
@@ -237,18 +293,55 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   }, [total]);
 
   const goTo = useCallback(
-    (index: number) => {
-      if (index === safeIndex) return;
-      setDirection(index > safeIndex ? 1 : -1);
-      setCurrentIndex(index);
+    (index: number, scrollToStage = false) => {
+      if (index !== safeIndex) {
+        setDirection(index > safeIndex ? 1 : -1);
+        setCurrentIndex(index);
+      }
+      if (scrollToStage && muralTopRef.current) {
+        const rect = muralTopRef.current.getBoundingClientRect();
+        if (rect.top < 16 || rect.top > window.innerHeight * 0.45) {
+          muralTopRef.current.scrollIntoView({
+            behavior: reduceMotion ? 'auto' : 'smooth',
+            block: 'start',
+          });
+        }
+      }
     },
-    [safeIndex],
+    [reduceMotion, safeIndex],
   );
+
+  const handleToggleSearch = () => {
+    if (isSearchOpen) {
+      setIsSearchOpen(false);
+      if (searchQuery) {
+        setSearchQuery('');
+      }
+      return;
+    }
+    setIsSearchOpen(true);
+  };
 
   useEffect(() => {
     if (!hasMultiple) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isIndexOpen) return;
+      const target = event.target as HTMLElement | null;
+      const isEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable),
+      );
+      if (isEditable) return;
+
+      if (event.key === '/' && hasPublishedArtworks) {
+        event.preventDefault();
+        setIsSearchOpen(true);
+        return;
+      }
+
       if (event.key === 'ArrowLeft') {
         goPrev();
       } else if (event.key === 'ArrowRight') {
@@ -258,7 +351,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [goNext, goPrev, hasMultiple]);
+  }, [goNext, goPrev, hasMultiple, hasPublishedArtworks, isIndexOpen]);
 
   const handleTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
     if (!hasMultiple) return;
@@ -288,7 +381,10 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       <h1 className="sr-only">Mural de artes — fr0ggyArt</h1>
 
       {/* Linha principal: seta esquerda + mural adaptável com hachura + seta direita */}
-      <div className="flex w-full items-center justify-center gap-4 sm:gap-8">
+      <div
+        ref={muralTopRef}
+        className="flex w-full scroll-mt-8 items-center justify-center gap-4 sm:gap-8"
+      >
         {hasMultiple && (
           <button
             type="button"
@@ -464,9 +560,9 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
         )}
       </AnimatePresence>
 
-      {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) */}
+      {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) + busca e índice */}
       {hasMultiple && (
-        <div className="flex flex-col items-center gap-1.5">
+        <div className="flex w-full flex-col items-center gap-2">
           <div className="flex items-center justify-center gap-2 sm:gap-4">
             <button
               type="button"
@@ -480,7 +576,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
             <SketchPaginationDots
               total={total}
               activeIndex={safeIndex}
-              onSelect={goTo}
+              onSelect={(idx) => goTo(idx)}
               ariaLabel="Selecionar quadro do mural"
               itemLabel="arte"
               maxVisible={7}
@@ -496,15 +592,284 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
             </button>
           </div>
 
-          {total > 7 && (
-            <span
-              aria-live="polite"
-              className="font-sketch text-[12px] tracking-[0.08em] text-[var(--page-ink-soft)] opacity-75"
-            >
-              {String(safeIndex + 1).padStart(2, '0')} /{' '}
-              {String(total).padStart(2, '0')}
-            </span>
+          {/* Barra discreta de índice visual + lupa de busca rápida */}
+          {hasPublishedArtworks && (
+            <div className="flex items-center justify-center gap-2.5 text-[var(--page-ink-soft)]">
+              <button
+                type="button"
+                onClick={() => setIsIndexOpen(true)}
+                aria-label={`Abrir índice visual de todas as ${total} artes`}
+                title="Ver todas as artes (índice)"
+                className="font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[13px] tracking-[0.06em] tabular-nums opacity-80 transition-colors hover:text-[var(--page-ink)] hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+              >
+                <SketchGridIndexIcon className="sketch-boil-target h-3.5 w-3.5" />
+                <span aria-live="polite">
+                  {String(safeIndex + 1).padStart(2, '0')} /{' '}
+                  {String(total).padStart(2, '0')}
+                </span>
+              </button>
+
+              <span aria-hidden="true" className="text-xs opacity-35">
+                ·
+              </span>
+
+              <button
+                type="button"
+                onClick={handleToggleSearch}
+                aria-expanded={isSearchOpen}
+                aria-controls="mural-search-drawer"
+                aria-label={isSearchOpen ? 'Fechar busca de artes' : 'Buscar arte específica'}
+                title={isSearchOpen ? 'Fechar busca' : 'Buscar arte (atalho: /)'}
+                className={`font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  isSearchOpen || trimmedQuery
+                    ? 'text-[var(--page-accent)] opacity-100'
+                    : 'opacity-80 hover:text-[var(--page-ink)] hover:opacity-100'
+                }`}
+              >
+                <SketchSearchIcon className="sketch-boil-target h-3.5 w-3.5" />
+                <span>buscar</span>
+              </button>
+            </div>
           )}
+
+          {/* Busca rápida expansível estilo caderno com resultados em miniatura */}
+          <AnimatePresence initial={false}>
+            {isSearchOpen && hasPublishedArtworks && (
+              <motion.div
+                id="mural-search-drawer"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, height: 0, y: -4 }
+                }
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, height: 0, y: -4 }
+                }
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="w-full max-w-[540px] overflow-hidden px-2"
+              >
+                <div className="flex flex-col gap-3 pt-1 pb-2">
+                  <div className="relative flex items-center gap-2 pb-2">
+                    <SketchSearchIcon className="h-4 w-4 shrink-0 text-[var(--page-ink-soft)] opacity-70" />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      inputMode="search"
+                      enterKeyHint="search"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && matchingIndexItems.length > 0) {
+                          e.preventDefault();
+                          const currentMatchPos = matchingIndexItems.findIndex(
+                            (m) => m.index === safeIndex,
+                          );
+                          const nextMatch =
+                            currentMatchPos >= 0
+                              ? matchingIndexItems[
+                                  (currentMatchPos + 1) % matchingIndexItems.length
+                                ]
+                              : matchingIndexItems[0];
+                          goTo(nextMatch.index, true);
+                          searchInputRef.current?.blur();
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          if (searchQuery) {
+                            setSearchQuery('');
+                          } else {
+                            setIsSearchOpen(false);
+                          }
+                        }
+                      }}
+                      placeholder="buscar por título, detalhe ou #número..."
+                      aria-label="Buscar arte no mural"
+                      className="font-sketch w-full appearance-none bg-transparent text-[16px] leading-normal text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/55 focus:outline-none"
+                    />
+
+                    {trimmedQuery && (
+                      <span className="shrink-0 font-sans text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                        {matchingIndexItems.length}
+                      </span>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (searchQuery) {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus({ preventScroll: true });
+                        } else {
+                          setIsSearchOpen(false);
+                        }
+                      }}
+                      aria-label={searchQuery ? 'Limpar busca' : 'Fechar busca'}
+                      className="inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
+                    >
+                      <svg
+                        viewBox="0 0 16 16"
+                        className="h-3.5 w-3.5"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <path
+                          d="M 3.5 3.6 L 12.6 12.4 M 12.4 3.5 L 3.6 12.6"
+                          stroke="currentColor"
+                          strokeWidth="1.8"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </button>
+
+                    <svg
+                      viewBox="0 0 400 8"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-[6px] w-full overflow-visible"
+                    >
+                      <path
+                        d="M 2 4.4 C 102 2.4, 212 6.0, 314 3.5 C 352 2.7, 378 5.2, 398 4.1"
+                        fill="none"
+                        stroke={
+                          trimmedQuery ? 'var(--page-accent)' : 'var(--page-ink)'
+                        }
+                        strokeWidth="1.65"
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                        opacity={trimmedQuery ? '0.8' : '0.48'}
+                      />
+                    </svg>
+                  </div>
+
+                  {/* Atalhos rápidos quando a busca está vazia (ótimo para testar uploads recentes) */}
+                  {!trimmedQuery ? (
+                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => goTo(latestArtworkIndex, true)}
+                        className="font-sketch cursor-pointer px-1.5 py-0.5 text-[14px] text-[var(--page-ink-soft)] underline decoration-[var(--page-ink)]/30 underline-offset-4 transition-colors hover:text-[var(--page-accent)] hover:decoration-[var(--page-accent)]"
+                      >
+                        ir para mais recente (#
+                        {String(latestArtworkIndex + 1).padStart(2, '0')})
+                      </button>
+                      <span aria-hidden="true" className="text-xs opacity-35">
+                        ·
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setIsIndexOpen(true)}
+                        className="font-sketch cursor-pointer px-1.5 py-0.5 text-[14px] text-[var(--page-ink-soft)] underline decoration-[var(--page-ink)]/30 underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
+                      >
+                        abrir índice visual ({total})
+                      </button>
+                    </div>
+                  ) : matchingIndexItems.length === 0 ? (
+                    <div className="flex flex-col items-center gap-1.5 py-2 text-center">
+                      <p className="font-sketch text-[15px] text-[var(--page-ink-soft)]">
+                        nenhuma arte encontrada para &ldquo;{trimmedQuery}&rdquo;
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchQuery('');
+                          searchInputRef.current?.focus({ preventScroll: true });
+                        }}
+                        className="font-sketch cursor-pointer text-[14px] text-[var(--page-accent)] underline underline-offset-4 hover:opacity-80"
+                      >
+                        limpar busca
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-col gap-2">
+                      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                        {matchingIndexItems.slice(0, 6).map((item) => {
+                          const isCurrent = item.index === safeIndex;
+                          const numLabel = String(item.index + 1).padStart(
+                            2,
+                            '0',
+                          );
+                          const displayTitle =
+                            item.title || item.alt || `Arte ${numLabel}`;
+
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => goTo(item.index, true)}
+                              aria-current={isCurrent ? 'true' : undefined}
+                              className={`group flex min-w-0 cursor-pointer items-center gap-2.5 border px-2 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                                isCurrent
+                                  ? 'border-[var(--page-accent)] bg-[var(--page-accent-soft)]/35'
+                                  : 'border-[var(--page-ink)]/22 bg-[var(--page-surface)]/85 hover:border-[var(--page-ink)] hover:bg-[var(--page-hover-tint)]'
+                              }`}
+                            >
+                              <div className="relative h-10 w-10 shrink-0 overflow-hidden border border-[var(--page-ink)]/18 bg-[var(--page-surface-inner)]/60">
+                                {item.imageSrc ? (
+                                  <GalleryArtworkImage
+                                    src={item.imageSrc}
+                                    alt={item.alt || displayTitle}
+                                    width={item.width}
+                                    height={item.height}
+                                    sizes="40px"
+                                    pictureClassName="absolute inset-0 block h-full w-full"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : null}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span
+                                    className={`font-sketch shrink-0 text-[12px] tabular-nums ${
+                                      isCurrent
+                                        ? 'text-[var(--page-accent)]'
+                                        : 'text-[var(--page-ink-soft)] opacity-75'
+                                    }`}
+                                  >
+                                    #{numLabel}
+                                  </span>
+                                  <p
+                                    className={`font-sketch truncate text-[15px] leading-tight ${
+                                      isCurrent
+                                        ? 'text-[var(--page-accent)]'
+                                        : 'text-[var(--page-ink)] group-hover:text-[var(--page-accent)]'
+                                    }`}
+                                  >
+                                    {displayTitle}
+                                  </p>
+                                </div>
+                                {item.title &&
+                                  item.alt &&
+                                  item.alt !== item.title && (
+                                    <p className="truncate text-[11px] text-[var(--page-ink-soft)] opacity-75">
+                                      {item.alt}
+                                    </p>
+                                  )}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {matchingIndexItems.length > 6 && (
+                        <button
+                          type="button"
+                          onClick={() => setIsIndexOpen(true)}
+                          className="font-sketch self-center cursor-pointer px-2 py-0.5 text-[14px] text-[var(--page-accent)] underline underline-offset-4 hover:opacity-80"
+                        >
+                          ver todos os {matchingIndexItems.length} resultados no
+                          índice
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -518,6 +883,64 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
           gerenciar mural
         </button>
       )}
+
+      {/* Modal de folha de contato / índice visual do mural */}
+      <AnimatePresence>
+        {isIndexOpen && hasPublishedArtworks && (
+          <MuralIndexModal
+            items={indexItems}
+            activeIndex={safeIndex}
+            initialQuery={searchQuery}
+            onQueryChange={setSearchQuery}
+            onSelect={(idx) => goTo(idx, true)}
+            onClose={() => setIsIndexOpen(false)}
+          />
+        )}
+      </AnimatePresence>
     </section>
+  );
+}
+
+function SketchSearchIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M 10.8 3.6 C 15.1 3.3, 18.0 6.7, 17.7 10.9 C 17.4 15.0, 14.1 17.9, 10.1 17.6 C 6.0 17.3, 3.2 14.0, 3.5 10.0 C 3.8 6.1, 6.9 3.9, 10.8 3.6 Z"
+        stroke="currentColor"
+        strokeWidth="1.95"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M 15.8 15.7 Q 18.2 18.0, 20.6 20.5"
+        stroke="currentColor"
+        strokeWidth="2.1"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function SketchGridIndexIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 20 20"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M 2.6 3.0 L 8.5 2.7 L 8.3 8.5 L 2.8 8.6 Z M 11.4 2.8 L 17.3 3.1 L 17.1 8.6 L 11.5 8.4 Z M 2.7 11.5 L 8.4 11.3 L 8.6 17.2 L 2.9 17.0 Z M 11.5 11.4 L 17.2 11.6 L 17.0 17.3 L 11.3 17.1 Z"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }

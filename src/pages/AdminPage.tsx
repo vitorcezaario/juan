@@ -517,16 +517,43 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     });
   }, [activeTab, currentCollectionItems, recSubTab, recommendations]);
 
+  const supportsAdminListTools =
+    activeTab === 'recommendations' || activeTab === 'artworks';
+
   const normalizedAdminRecSearch = useMemo(
     () => normalizeAdminSearch(adminRecSearch),
     [adminRecSearch],
   );
 
   const isFilteringAdminRecs =
-    activeTab === 'recommendations' && Boolean(normalizedAdminRecSearch);
+    supportsAdminListTools && Boolean(normalizedAdminRecSearch);
 
   const filteredDisplayedItems = useMemo<AdminRecord[]>(() => {
     if (!isFilteringAdminRecs) return displayedItems;
+
+    if (activeTab === 'artworks') {
+      const numericQuery = normalizedAdminRecSearch.replace(/^#/, '');
+      return displayedItems.filter((entry, idx) => {
+        const art = entry as ArtworkRecord;
+        const num = String(idx + 1);
+        const padded = num.padStart(2, '0');
+        if (
+          /^\d+$/.test(numericQuery) &&
+          (num === numericQuery ||
+            padded === numericQuery ||
+            padded.includes(numericQuery))
+        ) {
+          return true;
+        }
+        const fields = [art.title, art.alt, `#${padded}`, `#${num}`];
+        return fields.some(
+          (field) =>
+            field &&
+            normalizeAdminSearch(field).includes(normalizedAdminRecSearch),
+        );
+      });
+    }
+
     return displayedItems.filter((entry) => {
       const rec = entry as RecommendationRecord;
       const fields = [
@@ -544,36 +571,33 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           normalizeAdminSearch(field).includes(normalizedAdminRecSearch),
       );
     });
-  }, [displayedItems, isFilteringAdminRecs, normalizedAdminRecSearch]);
+  }, [activeTab, displayedItems, isFilteringAdminRecs, normalizedAdminRecSearch]);
 
-  const adminRecTotalPages =
-    activeTab === 'recommendations'
-      ? Math.max(
-          1,
-          Math.ceil(
-            filteredDisplayedItems.length / ADMIN_RECOMMENDATIONS_PER_PAGE,
-          ),
-        )
-      : 1;
+  const adminRecTotalPages = supportsAdminListTools
+    ? Math.max(
+        1,
+        Math.ceil(
+          filteredDisplayedItems.length / ADMIN_RECOMMENDATIONS_PER_PAGE,
+        ),
+      )
+    : 1;
 
-  const safeAdminRecPage =
-    activeTab === 'recommendations'
-      ? Math.min(adminRecPage, adminRecTotalPages)
-      : 1;
+  const safeAdminRecPage = supportsAdminListTools
+    ? Math.min(adminRecPage, adminRecTotalPages)
+    : 1;
 
-  const adminRecPageStart =
-    activeTab === 'recommendations'
-      ? (safeAdminRecPage - 1) * ADMIN_RECOMMENDATIONS_PER_PAGE
-      : 0;
+  const adminRecPageStart = supportsAdminListTools
+    ? (safeAdminRecPage - 1) * ADMIN_RECOMMENDATIONS_PER_PAGE
+    : 0;
 
   const visibleListItems = useMemo<AdminRecord[]>(() => {
-    if (activeTab !== 'recommendations') return displayedItems;
+    if (!supportsAdminListTools) return displayedItems;
     return filteredDisplayedItems.slice(
       adminRecPageStart,
       adminRecPageStart + ADMIN_RECOMMENDATIONS_PER_PAGE,
     );
   }, [
-    activeTab,
+    supportsAdminListTools,
     adminRecPageStart,
     displayedItems,
     filteredDisplayedItems,
@@ -1949,7 +1973,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         </div>
       ) : (
         <div ref={adminListTopRef} className="flex scroll-mt-6 flex-col gap-3">
-          {activeTab === 'recommendations' && displayedItems.length > 3 && (
+          {supportsAdminListTools && displayedItems.length > 3 && (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="relative flex min-w-[210px] flex-1 items-center sm:max-w-[320px]">
                 <Search
@@ -1974,14 +1998,18 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     }
                   }}
                   placeholder={
-                    recSubTab === 'artist'
-                      ? 'Filtrar artista por nome ou cidade...'
-                      : 'Filtrar álbum ou artista...'
+                    activeTab === 'artworks'
+                      ? 'Buscar arte por título, descrição ou #número...'
+                      : recSubTab === 'artist'
+                        ? 'Filtrar artista por nome ou cidade...'
+                        : 'Filtrar álbum ou artista...'
                   }
                   aria-label={
-                    recSubTab === 'artist'
-                      ? 'Filtrar artistas cadastrados'
-                      : 'Filtrar álbuns cadastrados'
+                    activeTab === 'artworks'
+                      ? 'Filtrar artes cadastradas'
+                      : recSubTab === 'artist'
+                        ? 'Filtrar artistas cadastrados'
+                        : 'Filtrar álbuns cadastrados'
                   }
                   className="w-full appearance-none border border-[var(--page-ink)]/30 bg-[var(--page-surface)] py-1.5 pr-8 pl-8 text-xs text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/60 focus:border-[var(--page-ink)] focus:outline-none"
                 />
@@ -2010,18 +2038,22 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                       )} de ${filteredDisplayedItems.length}`
                     : `${filteredDisplayedItems.length} ${
                         filteredDisplayedItems.length === 1
-                          ? recSubTab === 'artist'
-                            ? 'artista'
-                            : 'álbum'
-                          : recSubTab === 'artist'
-                            ? 'artistas'
-                            : 'álbuns'
+                          ? activeTab === 'artworks'
+                            ? 'arte'
+                            : recSubTab === 'artist'
+                              ? 'artista'
+                              : 'álbum'
+                          : activeTab === 'artworks'
+                            ? 'artes'
+                            : recSubTab === 'artist'
+                              ? 'artistas'
+                              : 'álbuns'
                       }`}
               </p>
             </div>
           )}
 
-          {activeTab === 'recommendations' &&
+          {supportsAdminListTools &&
           visibleListItems.length === 0 &&
           isFilteringAdminRecs ? (
             <div className="pr-1.5 pb-1.5">
@@ -2273,8 +2305,8 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             );
           })}
 
-          {/* Paginação automática no painel admin quando ultrapassa 10 recomendações */}
-          {activeTab === 'recommendations' && adminRecTotalPages > 1 && (
+          {/* Paginação automática no painel admin quando ultrapassa 10 itens */}
+          {supportsAdminListTools && adminRecTotalPages > 1 && (
             <nav
               aria-label="Páginas de cadastros"
               className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--page-ink)]/15 pt-3.5"
