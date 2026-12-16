@@ -31,6 +31,10 @@
   --page-scrim: rgba(14, 12, 12, 0.44);
   --noise-opacity: 0.14;
   --noise-blend: multiply;
+  --ink-mark-crimson: var(--page-accent);
+  --ink-mark-cobalt: #1B3BC8;
+  --ink-mark-ochre: #9A5B0C;
+  --ink-mark-graphite: #3A3531;
 }
 
 :root[data-theme='bic'] {
@@ -65,6 +69,9 @@
   --page-vignette: rgba(81, 32, 3, 0.15);
   --page-hover-tint: rgba(24, 12, 4, 0.06);
   --page-scrim: rgba(24, 12, 4, 0.42);
+  --ink-mark-cobalt: #122894;
+  --ink-mark-ochre: #6F3704;
+  --ink-mark-graphite: #2B1707;
 }
 
 :root[data-theme='creme'] {
@@ -101,6 +108,10 @@
   --page-scrim: rgba(0, 0, 0, 0.72);
   --noise-opacity: 0.12;
   --noise-blend: screen;
+  --ink-mark-crimson: #F4286A;
+  --ink-mark-cobalt: #6AA3FF;
+  --ink-mark-ochre: #EAB952;
+  --ink-mark-graphite: #C7BFB2;
 }
 
 html {
@@ -163,6 +174,122 @@ body {
 /* Brilho difuso de tinta/marca-texto sangrando no papel (referência direta dos desenhos) */
 .sketch-ink-bleed {
   filter: drop-shadow(0 0 7px var(--page-accent-soft));
+}
+
+/* Botões carimbados estilo zine / caderno (com sombra deslocada e clique tátil) */
+.sketch-stamp-btn {
+  border: 1.8px solid var(--page-ink);
+  border-radius: 3px 7px 4px 6px / 6px 3px 7px 4px;
+  background-color: var(--page-ink);
+  color: var(--page-bg);
+  box-shadow: 3px 3px 0 var(--page-hatch);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.sketch-stamp-btn:hover:not(:disabled) {
+  transform: translate3d(-1px, -1px, 0);
+  box-shadow: 4px 4px 0 var(--page-accent);
+}
+
+.sketch-stamp-btn:active:not(:disabled) {
+  transform: translate3d(2px, 2px, 0);
+  box-shadow: 1px 1px 0 var(--page-hatch);
+}
+
+.sketch-stamp-btn-secondary {
+  border: 1.6px solid color-mix(in srgb, var(--page-ink) 72%, transparent);
+  border-radius: 5px 3px 6px 3px / 3px 6px 3px 5px;
+  background-color: var(--page-surface);
+  color: var(--page-ink);
+  box-shadow: 2.5px 2.5px 0 color-mix(in srgb, var(--page-hatch) 65%, transparent);
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.sketch-stamp-btn-secondary:hover:not(:disabled) {
+  border-color: var(--page-ink);
+  background-color: var(--page-hover-tint);
+  transform: translate3d(-1px, -1px, 0);
+  box-shadow: 3.5px 3.5px 0 var(--page-accent-soft);
+}
+
+.sketch-stamp-btn-secondary:active:not(:disabled) {
+  transform: translate3d(1.5px, 1.5px, 0);
+  box-shadow: 1px 1px 0 color-mix(in srgb, var(--page-hatch) 50%, transparent);
+}
+
+/* Campos de texto estilo ficha de caderno (fonte limpa para leitura + traço artesanal) */
+.sketch-field {
+  border: 1.5px solid color-mix(in srgb, var(--page-ink) 38%, transparent);
+  border-bottom: 2px solid color-mix(in srgb, var(--page-ink) 68%, transparent);
+  border-radius: 3px 6px 4px 5px / 5px 3px 6px 3px;
+  background-color: var(--page-surface);
+  color: var(--page-ink);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    background-color 150ms ease;
+}
+
+.sketch-field:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--page-ink) 62%, transparent);
+  border-bottom-color: var(--page-ink);
+}
+
+.sketch-field:focus {
+  outline: none;
+  border-color: var(--page-ink);
+  border-bottom-color: var(--page-accent);
+  box-shadow: 3px 3px 0 var(--page-accent-soft);
+}
+
+/* Pauta suave de folha de caderno para áreas de comentário e bio */
+.sketch-notebook-lined {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent 27px,
+    color-mix(in srgb, var(--page-ink) 9%, transparent) 27px,
+    color-mix(in srgb, var(--page-ink) 9%, transparent) 28px
+  );
+  background-attachment: local;
+  line-height: 28px;
+}
+
+/* Bilhete / recorte colado no caderno para avisos e convites da comunidade */
+.sketch-note-slip {
+  border: 1.5px dashed color-mix(in srgb, var(--page-ink) 45%, transparent);
+  border-radius: 4px 8px 5px 7px / 7px 4px 8px 5px;
+  background-color: color-mix(in srgb, var(--page-surface-inner) 58%, var(--page-surface));
+  box-shadow: 3px 3px 0 color-mix(in srgb, var(--page-hatch) 42%, transparent);
+}
+
+/* Cartãozinho de rede social estilo selo rabiscado */
+.sketch-social-stamp {
+  border: 1.5px solid color-mix(in srgb, var(--page-ink) 58%, transparent);
+  border-radius: 4px 6px 3px 7px / 6px 3px 7px 4px;
+  background-color: color-mix(in srgb, var(--page-surface-inner) 48%, var(--page-surface));
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--page-hatch) 50%, transparent);
+  transition:
+    transform 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.sketch-social-stamp:hover {
+  border-color: var(--page-ink);
+  background-color: var(--page-hover-tint);
+  transform: translate3d(-1px, -1px, 0) rotate(-0.35deg);
+  box-shadow: 3.5px 3.5px 0 var(--page-accent-soft);
 }
 
 /* Sangramento orgânico de tinta fresca absorvendo no papel ao passar o mouse */

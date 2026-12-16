@@ -16,16 +16,22 @@ import {
   UserPen,
   X,
 } from 'lucide-react';
+import { SignaturePad } from './SignaturePad';
 import { SketchBox, SketchDivider } from './SketchPrimitives';
+import { TactilePaperTilt } from './TactilePaperTilt';
 import { VisitorAvatar } from './VisitorAvatar';
-import { VisitorProfileCardModal } from './VisitorProfileCardModal';
 import {
   useVisitorAuth,
   type VisitorSocialLink,
   type VisitorSocialPlatform,
 } from '../contexts/VisitorAuthContext';
-import { FIELD_LIMITS } from '../lib/portfolioData';
+import {
+  FIELD_LIMITS,
+  type SignatureStroke,
+  type VisitorAccentInk,
+} from '../lib/portfolioData';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
+import { getVisitorInkColor, VISITOR_INK_OPTIONS } from '../lib/visitorInk';
 
 const SOCIAL_PLATFORM_OPTIONS: ReadonlyArray<{
   value: VisitorSocialPlatform;
@@ -49,6 +55,34 @@ function getPlatformMeta(platform: VisitorSocialPlatform) {
   );
 }
 
+/** Rabisco de sublinhado em tinta carmesim sob a aba ativa */
+function SketchTabUnderline() {
+  return (
+    <svg
+      viewBox="0 0 120 10"
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      className="pointer-events-none h-2.5 w-full overflow-visible"
+      fill="none"
+    >
+      <path
+        d="M 2 6.5 C 32 3.2, 74 7.8, 118 4.4"
+        stroke="var(--page-accent)"
+        strokeWidth="3.2"
+        strokeLinecap="round"
+        opacity="0.88"
+      />
+      <path
+        d="M 6 8.2 C 42 5.9, 86 8.5, 114 6.6"
+        stroke="var(--page-ink)"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        opacity="0.55"
+      />
+    </svg>
+  );
+}
+
 export function VisitorAccountMenu() {
   const prefersReducedMotion = useReducedMotion();
   const {
@@ -58,12 +92,10 @@ export function VisitorAccountMenu() {
     modalOpen,
     modalMode,
     modalReason,
-    profileCardUsername,
     openAuthModal,
     closeAuthModal,
     setModalMode,
     openProfileCard,
-    closeProfileCard,
     loginAccount,
     registerAccount,
     updateProfile,
@@ -129,6 +161,7 @@ export function VisitorAccountMenu() {
               username={user.username}
               size="sm"
               accentRing
+              accentColor={getVisitorInkColor(user.accentInk)}
               className="sketch-boil-target"
             />
           ) : (
@@ -162,7 +195,7 @@ export function VisitorAccountMenu() {
           )}
         </button>
 
-        {/* Mini-menu compacto quando o visitante já está logado */}
+        {/* Mini-menu artesanal quando o visitante já está logado */}
         <AnimatePresence>
           {isSignedIn && user && menuOpen && (
             <motion.div
@@ -180,33 +213,37 @@ export function VisitorAccountMenu() {
                   : { opacity: 0, y: -4, scale: 0.97 }
               }
               transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="absolute top-12 right-0 z-40 w-56 origin-top-right"
+              className="absolute top-12 right-0 z-40 w-60 origin-top-right pr-1.5 pb-1.5"
             >
               <SketchBox
                 variant="c"
                 crosshatchShadow
                 className="paper-sheet-grain"
-                contentClassName="flex flex-col gap-1 p-2.5"
+                contentClassName="flex flex-col gap-1 p-3"
               >
-                <div className="flex items-center gap-2.5 px-1.5 py-1">
+                <div className="flex items-center gap-2.5 px-1 py-1">
                   <VisitorAvatar
                     src={user.avatarUrl}
                     name={user.displayName}
                     username={user.username}
                     size="md"
                     accentRing
+                    accentColor={getVisitorInkColor(user.accentInk)}
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-sketch text-[15px] leading-snug text-[var(--page-ink)]">
+                    <p className="truncate font-sketch text-[16px] leading-snug text-[var(--page-ink)]">
                       {user.displayName}
                     </p>
-                    <p className="truncate font-sans text-[11px] text-[var(--page-ink-soft)]">
+                    <p
+                      style={{ color: getVisitorInkColor(user.accentInk) }}
+                      className="truncate text-[11.5px] font-medium"
+                    >
                       @{user.username}
                     </p>
                   </div>
                 </div>
 
-                <SketchDivider className="my-0.5 opacity-45" />
+                <SketchDivider className="my-0.5 opacity-55" dashed />
 
                 <button
                   type="button"
@@ -215,10 +252,10 @@ export function VisitorAccountMenu() {
                     setMenuOpen(false);
                     openProfileCard(user.username);
                   }}
-                  className="flex min-h-[36px] w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left font-sans text-xs text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
+                  className="sketch-boil-hover font-sketch flex min-h-[38px] w-full cursor-pointer items-center gap-2.5 px-2 py-1.5 text-left text-[14.5px] text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
                 >
-                  <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Ver meu perfil público</span>
+                  <Eye className="sketch-boil-target h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>ver minha ficha</span>
                 </button>
 
                 <button
@@ -228,11 +265,13 @@ export function VisitorAccountMenu() {
                     setMenuOpen(false);
                     openAuthModal('profile');
                   }}
-                  className="flex min-h-[36px] w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left font-sans text-xs text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
+                  className="sketch-boil-hover font-sketch flex min-h-[38px] w-full cursor-pointer items-center gap-2.5 px-2 py-1.5 text-left text-[14.5px] text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
                 >
-                  <UserPen className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Editar perfil e redes</span>
+                  <UserPen className="sketch-boil-target h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>editar perfil e redes</span>
                 </button>
+
+                <SketchDivider className="my-0.5 opacity-35" dashed />
 
                 <button
                   type="button"
@@ -241,10 +280,10 @@ export function VisitorAccountMenu() {
                     setMenuOpen(false);
                     void logoutAccount();
                   }}
-                  className="flex min-h-[36px] w-full cursor-pointer items-center gap-2 px-2 py-1.5 text-left font-sans text-xs text-[var(--page-accent)] transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
+                  className="sketch-boil-hover font-sketch flex min-h-[36px] w-full cursor-pointer items-center gap-2.5 px-2 py-1.5 text-left text-[14px] text-[var(--page-accent)] transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)]"
                 >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>Sair da conta</span>
+                  <LogOut className="sketch-boil-target h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>sair da conta</span>
                 </button>
               </SketchBox>
             </motion.div>
@@ -252,7 +291,7 @@ export function VisitorAccountMenu() {
         </AnimatePresence>
       </div>
 
-      {/* Modal de autenticação / edição de perfil */}
+      {/* Modal de autenticação / edição de ficha */}
       <AnimatePresence>
         {modalOpen && (
           <VisitorAuthModal
@@ -266,16 +305,6 @@ export function VisitorAccountMenu() {
             onUploadAvatar={uploadAvatar}
             onRemoveAvatar={removeAvatar}
             onLogout={logoutAccount}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Ficha pública de qualquer visitante clicado */}
-      <AnimatePresence>
-        {profileCardUsername && (
-          <VisitorProfileCardModal
-            username={profileCardUsername}
-            onClose={closeProfileCard}
           />
         )}
       </AnimatePresence>
@@ -306,6 +335,9 @@ interface VisitorAuthModalProps {
     bio?: string;
     location?: string;
     pronouns?: string;
+    statusNote?: string;
+    accentInk?: VisitorAccentInk;
+    doodleStrokes?: SignatureStroke[];
     socialLinks?: VisitorSocialLink[];
     currentPassword?: string;
     newPassword?: string;
@@ -347,6 +379,13 @@ function VisitorAuthModal({
   const [bio, setBio] = useState(user?.bio ?? '');
   const [location, setLocation] = useState(user?.location ?? '');
   const [pronouns, setPronouns] = useState(user?.pronouns ?? '');
+  const [statusNote, setStatusNote] = useState(user?.statusNote ?? '');
+  const [accentInk, setAccentInk] = useState<VisitorAccentInk>(
+    user?.accentInk ?? 'crimson',
+  );
+  const [doodleStrokes, setDoodleStrokes] = useState<SignatureStroke[]>(
+    () => user?.doodleStrokes ?? [],
+  );
   const [socialRows, setSocialRows] = useState<EditableSocialRow[]>(() =>
     toEditableSocialRows(user?.socialLinks ?? []),
   );
@@ -367,6 +406,9 @@ function VisitorAuthModal({
     setBio(user.bio);
     setLocation(user.location);
     setPronouns(user.pronouns);
+    setStatusNote(user.statusNote);
+    setAccentInk(user.accentInk);
+    setDoodleStrokes(user.doodleStrokes);
     setSocialRows(toEditableSocialRows(user.socialLinks));
   }, [user]);
 
@@ -397,7 +439,7 @@ function VisitorAuthModal({
     setAvatarBusy(true);
     try {
       await onUploadAvatar(file);
-      setStatusMessage('Foto de perfil atualizada!');
+      setStatusMessage('Foto colada na sua ficha!');
     } catch (err) {
       setError(
         err instanceof Error
@@ -416,7 +458,7 @@ function VisitorAuthModal({
     setAvatarBusy(true);
     try {
       await onRemoveAvatar();
-      setStatusMessage('Foto de perfil removida.');
+      setStatusMessage('Foto removida da sua ficha.');
     } catch (err) {
       setError(
         err instanceof Error
@@ -498,6 +540,9 @@ function VisitorAuthModal({
           bio,
           location,
           pronouns,
+          statusNote,
+          accentInk,
+          doodleStrokes,
           socialLinks: cleanedSocials,
           ...(showPasswordChange && newPassword
             ? { currentPassword, newPassword }
@@ -508,8 +553,8 @@ function VisitorAuthModal({
         setShowPasswordChange(false);
         setStatusMessage(
           res.passwordChanged
-            ? 'Perfil, redes e senha atualizados com sucesso.'
-            : 'Perfil salvo com sucesso!',
+            ? 'Ficha, redes e senha atualizadas com sucesso!'
+            : 'Sua ficha foi salva no caderno!',
         );
       }
     } catch (err) {
@@ -541,7 +586,7 @@ function VisitorAuthModal({
       aria-modal="true"
       aria-label={
         mode === 'profile'
-          ? 'Editar perfil no caderno'
+          ? 'Editar sua ficha no caderno'
           : mode === 'register'
             ? 'Criar conta no caderno'
             : 'Entrar na sua conta'
@@ -563,8 +608,8 @@ function VisitorAuthModal({
         }
         transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full pr-1.5 pb-1.5 ${
-          mode === 'profile' ? 'max-w-[500px]' : 'max-w-[420px]'
+        className={`w-full pr-2 pb-2 ${
+          mode === 'profile' ? 'max-w-[520px]' : 'max-w-[440px]'
         }`}
       >
         <SketchBox
@@ -573,22 +618,30 @@ function VisitorAuthModal({
           cornerTicks
           crosshatchShadow
           className="paper-sheet-grain w-full"
-          contentClassName="flex max-h-[88vh] flex-col gap-4 overflow-y-auto px-5 py-6 sm:px-7 sm:py-7"
+          contentClassName="flex max-h-[88vh] flex-col gap-4 overflow-y-auto px-5 py-6 sm:px-8 sm:py-7"
         >
           {/* Cabeçalho */}
           <div className="flex items-start justify-between gap-3">
             <div className="flex flex-col gap-0.5">
-              <h2 className="font-sketch text-xl leading-snug text-[var(--page-ink)] sm:text-2xl">
+              <h2 className="font-sketch text-2xl leading-tight text-[var(--page-ink)] sm:text-[26px]">
                 {mode === 'profile'
-                  ? 'seu perfil'
+                  ? 'sua ficha no caderno'
                   : mode === 'register'
-                    ? 'criar conta'
+                    ? 'nova conta'
                     : 'entrar no caderno'}
               </h2>
-              <p className="font-sans text-xs text-[var(--page-ink-soft)]">
-                {mode === 'profile' && user
-                  ? `@${user.username} · foto, bio e redes visíveis na sua ficha`
-                  : 'comente nas artes, recomendações e assine o caderno de recados'}
+              <p className="text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                {mode === 'profile' && user ? (
+                  <>
+                    identidade{' '}
+                    <span className="font-medium text-[var(--page-accent)]">
+                      @{user.username}
+                    </span>{' '}
+                    · foto, bio e redes na sua ficha pública
+                  </>
+                ) : (
+                  'comente nas artes, recomendações e assine o caderno de recados'
+                )}
               </p>
             </div>
 
@@ -596,50 +649,57 @@ function VisitorAuthModal({
               type="button"
               onClick={onClose}
               aria-label="Fechar janela de conta"
-              className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+              className="sketch-boil-hover inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
             >
-              <X className="h-4 w-4" aria-hidden="true" />
+              <X className="sketch-boil-target h-4 w-4" aria-hidden="true" />
             </button>
           </div>
 
           {reason && mode !== 'profile' && (
-            <p className="border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 px-3 py-2 font-sans text-xs text-[var(--page-ink)]">
+            <p className="sketch-note-slip px-3.5 py-2.5 text-xs leading-relaxed text-[var(--page-ink)]">
               {reason}
             </p>
           )}
 
-          {/* Abas Entrar / Criar conta */}
+          {/* Abas desenhadas à mão: Entrar / Criar conta */}
           {mode !== 'profile' && (
             <div
               role="tablist"
               aria-label="Tipo de acesso"
-              className="grid grid-cols-2 gap-1 border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/45 p-1"
+              className="flex items-center gap-6 border-b border-dashed border-[var(--page-ink)]/25 pb-1"
             >
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'login'}
                 onClick={() => onModeChange('login')}
-                className={`min-h-[38px] cursor-pointer px-3 py-1.5 font-sans text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`font-sketch relative flex min-h-[38px] cursor-pointer flex-col items-start justify-center px-1 text-[17px] whitespace-nowrap transition-colors ${
                   mode === 'login'
-                    ? 'bg-[var(--page-ink)] text-[var(--page-bg)]'
-                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                    ? 'text-[var(--page-ink)]'
+                    : 'text-[var(--page-ink-soft)] opacity-70 hover:opacity-100'
                 }`}
               >
-                Entrar
+                <span>entrar</span>
+                <span className="mt-0.5 block h-2.5 w-full">
+                  {mode === 'login' && <SketchTabUnderline />}
+                </span>
               </button>
+
               <button
                 type="button"
                 role="tab"
                 aria-selected={mode === 'register'}
                 onClick={() => onModeChange('register')}
-                className={`min-h-[38px] cursor-pointer px-3 py-1.5 font-sans text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`font-sketch relative flex min-h-[38px] cursor-pointer flex-col items-start justify-center px-1 text-[17px] whitespace-nowrap transition-colors ${
                   mode === 'register'
-                    ? 'bg-[var(--page-ink)] text-[var(--page-bg)]'
-                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                    ? 'text-[var(--page-ink)]'
+                    : 'text-[var(--page-ink-soft)] opacity-70 hover:opacity-100'
                 }`}
               >
-                Criar conta
+                <span>criar conta</span>
+                <span className="mt-0.5 block h-2.5 w-full">
+                  {mode === 'register' && <SketchTabUnderline />}
+                </span>
               </button>
             </div>
           )}
@@ -650,8 +710,10 @@ function VisitorAuthModal({
           >
             {mode !== 'profile' ? (
               <>
-                <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                  <span>Usuário (@) *</span>
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                    usuário (@) *
+                  </span>
                   <input
                     type="text"
                     required
@@ -661,32 +723,39 @@ function VisitorAuthModal({
                     onChange={(e) => setUsername(e.target.value)}
                     maxLength={FIELD_LIMITS.userUsernameMax}
                     placeholder="ex.: clara_ink"
-                    className="min-h-[42px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    className="sketch-field min-h-[42px] w-full px-3.5 py-2 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                   />
                   {mode === 'register' && (
-                    <span className="text-[11px] opacity-80">
+                    <span className="text-[11px] text-[var(--page-ink-soft)] opacity-85">
                       3 a 24 caracteres · letras sem acento, números, ponto ou underline
                     </span>
                   )}
                 </label>
 
                 {mode === 'register' && (
-                  <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                    <span>Nome de exibição (opcional)</span>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                      nome de exibição{' '}
+                      <span className="text-[11px] text-[var(--page-ink-soft)]">
+                        (opcional)
+                      </span>
+                    </span>
                     <input
                       type="text"
                       autoComplete="name"
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       maxLength={FIELD_LIMITS.userDisplayNameMax}
-                      placeholder="Como prefere aparecer nos recados"
-                      className="min-h-[42px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      placeholder="Como prefere aparecer nos comentários e recados"
+                      className="sketch-field min-h-[42px] w-full px-3.5 py-2 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                     />
                   </label>
                 )}
 
-                <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                  <span>Senha *</span>
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                    senha *
+                  </span>
                   <input
                     type="password"
                     required
@@ -702,24 +771,28 @@ function VisitorAuthModal({
                         ? 'Mínimo 8 caracteres'
                         : 'Digite sua senha'
                     }
-                    className="min-h-[42px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    className="sketch-field min-h-[42px] w-full px-3.5 py-2 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                   />
                 </label>
               </>
             ) : (
               <>
-                {/* Foto de perfil */}
-                <div className="flex flex-wrap items-center gap-4 border-b border-[var(--page-ink)]/14 pb-4">
-                  <VisitorAvatar
-                    src={user?.avatarUrl}
-                    name={displayName || user?.displayName}
-                    username={user?.username}
-                    size="xl"
-                    accentRing
-                  />
+                {/* Retrato polaroid + upload */}
+                <div className="flex flex-wrap items-center gap-5 pt-1">
+                  <TactilePaperTilt maxTilt={3.5} className="shrink-0">
+                    <VisitorAvatar
+                      src={user?.avatarUrl}
+                      name={displayName || user?.displayName}
+                      username={user?.username}
+                      size="xl"
+                      frame="polaroid"
+                      accentRing
+                      accentColor={getVisitorInkColor(accentInk)}
+                    />
+                  </TactilePaperTilt>
 
                   <div className="flex min-w-0 flex-1 flex-col gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2.5">
                       <input
                         ref={fileInputRef}
                         type="file"
@@ -732,15 +805,15 @@ function VisitorAuthModal({
                         type="button"
                         disabled={avatarBusy}
                         onClick={() => fileInputRef.current?.click()}
-                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)] bg-[var(--page-surface)] px-3.5 py-1.5 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)] disabled:opacity-55"
+                        className="sketch-stamp-btn-secondary font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-2 px-4 py-1.5 text-[14px] whitespace-nowrap disabled:opacity-55"
                       >
                         <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
                           {avatarBusy
-                            ? 'Salvando foto...'
+                            ? 'salvando foto...'
                             : user?.avatarUrl
-                              ? 'Trocar foto'
-                              : 'Enviar foto'}
+                              ? 'trocar foto'
+                              : 'colar foto'}
                         </span>
                       </button>
 
@@ -749,63 +822,101 @@ function VisitorAuthModal({
                           type="button"
                           disabled={avatarBusy}
                           onClick={() => void handleAvatarRemove()}
-                          className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 px-2 py-1.5 font-sans text-xs text-[var(--page-accent)] hover:underline disabled:opacity-55"
+                          className="font-sketch inline-flex min-h-[36px] cursor-pointer items-center gap-1 px-2 py-1 text-[13.5px] text-[var(--page-accent)] underline-offset-4 hover:underline disabled:opacity-55"
                         >
                           <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Remover</span>
+                          <span>remover</span>
                         </button>
                       )}
                     </div>
-                    <p className="font-sans text-[11px] leading-snug text-[var(--page-ink-soft)]">
-                      JPG, PNG ou WebP · recortada automaticamente em quadrado
+                    <p className="text-[11.5px] leading-snug text-[var(--page-ink-soft)]">
+                      JPG, PNG ou WebP · recortada em quadrado para sua ficha
                     </p>
                   </div>
                 </div>
 
+                <SketchDivider orientation="horizontal" variant="a" dashed className="opacity-50" />
+
                 {/* Informações básicas */}
-                <div className="flex flex-col gap-3">
-                  <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                    <span>Nome de exibição *</span>
+                <div className="flex flex-col gap-3.5">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                      nome de exibição *
+                    </span>
                     <input
                       type="text"
                       required
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       maxLength={FIELD_LIMITS.userDisplayNameMax}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm"
                     />
                   </label>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                      <span>Pronomes (opcional)</span>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-sketch text-[13.5px] text-[var(--page-ink)]">
+                        pronomes{' '}
+                        <span className="text-[11px] text-[var(--page-ink-soft)]">
+                          (opcional)
+                        </span>
+                      </span>
                       <input
                         type="text"
                         value={pronouns}
                         onChange={(e) => setPronouns(e.target.value)}
                         maxLength={FIELD_LIMITS.userPronounsMax}
                         placeholder="ex.: ela/dela, ele/dele"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                       />
                     </label>
 
-                    <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                      <span>Cidade / onde está (opcional)</span>
+                    <label className="flex flex-col gap-1">
+                      <span className="font-sketch text-[13.5px] text-[var(--page-ink)]">
+                        cidade{' '}
+                        <span className="text-[11px] text-[var(--page-ink-soft)]">
+                          (opcional)
+                        </span>
+                      </span>
                       <input
                         type="text"
                         value={location}
                         onChange={(e) => setLocation(e.target.value)}
                         maxLength={FIELD_LIMITS.userLocationMax}
                         placeholder="ex.: Curitiba - PR"
-                        className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                        className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                       />
                     </label>
                   </div>
 
-                  <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                    <div className="flex items-center justify-between gap-2">
-                      <span>Sobre você / bio (opcional)</span>
-                      <span className="text-[11px] tabular-nums opacity-75">
+                  <label className="flex flex-col gap-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-sketch text-[13.5px] text-[var(--page-ink)]">
+                        frase do momento{' '}
+                        <span className="text-[11px] text-[var(--page-ink-soft)]">
+                          (opcional)
+                        </span>
+                      </span>
+                      <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-80">
+                        {statusNote.length}/{FIELD_LIMITS.userStatusNoteMax}
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={statusNote}
+                      onChange={(e) => setStatusNote(e.target.value)}
+                      maxLength={FIELD_LIMITS.userStatusNoteMax}
+                      placeholder="ex.: rabiscando no caderno ouvindo música alta"
+                      className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm placeholder:text-[var(--page-ink-soft)]/55"
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="font-sketch text-[13.5px] text-[var(--page-ink)]">
+                        sobre você / bio
+                      </span>
+                      <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-80">
                         {bio.length}/{FIELD_LIMITS.userBioMax}
                       </span>
                     </div>
@@ -814,19 +925,68 @@ function VisitorAuthModal({
                       value={bio}
                       onChange={(e) => setBio(e.target.value)}
                       maxLength={FIELD_LIMITS.userBioMax}
-                      placeholder="Um pouco sobre você, o que desenha, ouve ou gosta por aqui..."
-                      className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 font-sans text-sm leading-relaxed text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      placeholder="Um pouco sobre você, o que desenha, ouve ou curte por aqui..."
+                      className="sketch-field sketch-notebook-lined w-full resize-y px-3 py-1.5 text-sm placeholder:text-[var(--page-ink-soft)]/55"
                     />
                   </label>
                 </div>
 
+                <SketchDivider orientation="horizontal" variant="b" dashed className="opacity-50" />
+
+                {/* Personalização criativa da ficha: cor de marcador + rabisco pessoal */}
+                <div className="flex flex-col gap-3.5">
+                  <div className="flex flex-col gap-2">
+                    <span className="font-sketch text-[14.5px] text-[var(--page-ink)]">
+                      cor do marcador da sua ficha
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {VISITOR_INK_OPTIONS.map((opt) => {
+                        const selected = accentInk === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setAccentInk(opt.id)}
+                            className={`flex min-h-[38px] cursor-pointer items-center gap-2 border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--page-ink)] ${
+                              selected
+                                ? 'border-[var(--page-ink)] bg-[var(--page-hover-tint)]'
+                                : 'border-[var(--page-ink)]/25 bg-[var(--page-surface)] hover:border-[var(--page-ink)]/60'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              style={{ backgroundColor: opt.cssVar }}
+                              className="h-3.5 w-3.5 shrink-0 rounded-full border border-[var(--page-ink)]/40"
+                            />
+                            <span className="font-sketch text-[13.5px] leading-none text-[var(--page-ink)]">
+                              {opt.label.toLowerCase()}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <SignaturePad
+                    strokes={doodleStrokes}
+                    onChange={setDoodleStrokes}
+                    disabled={submitting}
+                    strokeColor={getVisitorInkColor(accentInk)}
+                    heading="Rabisco ou assinatura da sua ficha (opcional)"
+                    placeholder="desenhe sua assinatura ou um mini rabisco para sua página"
+                  />
+                </div>
+
+                <SketchDivider orientation="horizontal" variant="c" dashed className="opacity-50" />
+
                 {/* Redes sociais e links */}
-                <div className="flex flex-col gap-2.5 border-t border-[var(--page-ink)]/14 pt-3.5">
+                <div className="flex flex-col gap-2.5">
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-sketch text-sm text-[var(--page-ink)]">
+                    <span className="font-sketch text-[15px] text-[var(--page-ink)]">
                       redes sociais e links
                     </span>
-                    <span className="font-sans text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                    <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
                       {socialRows.length}/{FIELD_LIMITS.userMaxSocialLinks}
                     </span>
                   </div>
@@ -838,7 +998,7 @@ function VisitorAuthModal({
                         return (
                           <div
                             key={row.id}
-                            className="flex flex-col gap-1.5 border-b border-dashed border-[var(--page-ink)]/14 pb-2.5 last:border-b-0 last:pb-0"
+                            className="flex flex-col gap-1.5 border-b border-dashed border-[var(--page-ink)]/18 pb-2.5 last:border-b-0 last:pb-0"
                           >
                             <div className="flex items-center gap-2">
                               <select
@@ -850,7 +1010,7 @@ function VisitorAuthModal({
                                   })
                                 }
                                 aria-label="Rede social"
-                                className="min-h-[38px] w-36 shrink-0 border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1 font-sans text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                                className="sketch-field min-h-[38px] w-36 shrink-0 px-2.5 py-1 text-xs"
                               >
                                 {SOCIAL_PLATFORM_OPTIONS.map((opt) => (
                                   <option key={opt.value} value={opt.value}>
@@ -870,7 +1030,7 @@ function VisitorAuthModal({
                                 maxLength={FIELD_LIMITS.userSocialUrlMax}
                                 placeholder={meta.placeholder}
                                 aria-label={`Link ou usuário de ${meta.label}`}
-                                className="min-h-[38px] min-w-0 flex-1 border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-2.5 py-1 font-sans text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                                className="sketch-field min-h-[38px] min-w-0 flex-1 px-2.5 py-1 text-xs placeholder:text-[var(--page-ink-soft)]/55"
                               />
 
                               <button
@@ -878,7 +1038,7 @@ function VisitorAuthModal({
                                 onClick={() => handleRemoveSocialRow(row.id)}
                                 aria-label={`Remover ${row.label}`}
                                 title="Remover link"
-                                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-accent)]"
+                                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-accent)]"
                               >
                                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
@@ -896,7 +1056,7 @@ function VisitorAuthModal({
                                 maxLength={FIELD_LIMITS.userSocialLabelMax}
                                 placeholder="Nome do link (ex.: Portfólio, Behance, Blog)"
                                 aria-label="Rótulo do link"
-                                className="min-h-[34px] w-full border border-[var(--page-ink)]/25 bg-[var(--page-surface)] px-2.5 py-1 font-sans text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                                className="sketch-field min-h-[34px] w-full px-2.5 py-1 text-xs placeholder:text-[var(--page-ink-soft)]/55"
                               />
                             )}
                           </div>
@@ -906,7 +1066,7 @@ function VisitorAuthModal({
                   )}
 
                   {socialRows.length < FIELD_LIMITS.userMaxSocialLinks && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 font-sans text-xs">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5">
                       {quickAddPlatforms.slice(0, 4).map((platform) => {
                         const meta = getPlatformMeta(platform);
                         return (
@@ -914,38 +1074,40 @@ function VisitorAuthModal({
                             key={platform}
                             type="button"
                             onClick={() => handleAddSocialRow(platform)}
-                            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
+                            className="font-sketch inline-flex min-h-[32px] cursor-pointer items-center gap-1 text-[13.5px] text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
                           >
                             <Plus className="h-3 w-3" aria-hidden="true" />
-                            <span>{meta.label}</span>
+                            <span>{meta.label.toLowerCase()}</span>
                           </button>
                         );
                       })}
                       <button
                         type="button"
                         onClick={() => handleAddSocialRow('youtube')}
-                        className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
+                        className="font-sketch inline-flex min-h-[32px] cursor-pointer items-center gap-1 text-[13.5px] text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
                       >
                         <Plus className="h-3 w-3" aria-hidden="true" />
-                        <span>Outra rede</span>
+                        <span>outra rede</span>
                       </button>
                     </div>
                   )}
                 </div>
 
-                {/* Troca de senha opcional */}
-                <div className="flex flex-col gap-3 border-t border-[var(--page-ink)]/14 pt-3">
+                <SketchDivider orientation="horizontal" variant="b" dashed className="opacity-45" />
+
+                {/* Troca de senha opcional + prévia pública */}
+                <div className="flex flex-col gap-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPasswordChange((prev) => !prev)}
-                      className="inline-flex w-fit cursor-pointer items-center gap-1.5 font-sans text-xs text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
+                      className="font-sketch inline-flex w-fit cursor-pointer items-center gap-1.5 text-[13.5px] text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
                     >
                       <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
                         {showPasswordChange
-                          ? 'Cancelar troca de senha'
-                          : 'Alterar senha'}
+                          ? 'cancelar troca de senha'
+                          : 'alterar senha'}
                       </span>
                     </button>
 
@@ -956,28 +1118,32 @@ function VisitorAuthModal({
                           onClose();
                           openProfileCard(user.username);
                         }}
-                        className="inline-flex w-fit cursor-pointer items-center gap-1.5 font-sans text-xs text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-ink)]"
+                        className="font-sketch inline-flex w-fit cursor-pointer items-center gap-1.5 text-[13.5px] text-[var(--page-ink-soft)] underline decoration-dotted underline-offset-4 transition-colors hover:text-[var(--page-accent)]"
                       >
                         <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Ver como os outros veem</span>
+                        <span>ver minha ficha pública</span>
                       </button>
                     )}
                   </div>
 
                   {showPasswordChange && (
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                        <span>Senha atual</span>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-sketch text-[13px] text-[var(--page-ink-soft)]">
+                          senha atual
+                        </span>
                         <input
                           type="password"
                           autoComplete="current-password"
                           value={currentPassword}
                           onChange={(e) => setCurrentPassword(e.target.value)}
-                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm"
                         />
                       </label>
-                      <label className="flex flex-col gap-1 font-sans text-xs text-[var(--page-ink-soft)]">
-                        <span>Nova senha (mín. 8)</span>
+                      <label className="flex flex-col gap-1">
+                        <span className="font-sketch text-[13px] text-[var(--page-ink-soft)]">
+                          nova senha (mín. 8)
+                        </span>
                         <input
                           type="password"
                           autoComplete="new-password"
@@ -985,7 +1151,7 @@ function VisitorAuthModal({
                           onChange={(e) => setNewPassword(e.target.value)}
                           minLength={8}
                           maxLength={128}
-                          className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 font-sans text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                          className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm"
                         />
                       </label>
                     </div>
@@ -997,7 +1163,7 @@ function VisitorAuthModal({
             {error && (
               <p
                 role="alert"
-                className="font-sans text-xs text-[var(--page-accent)]"
+                className="text-xs font-medium text-[var(--page-accent)]"
               >
                 {error}
               </p>
@@ -1006,24 +1172,24 @@ function VisitorAuthModal({
             {statusMessage && (
               <p
                 role="status"
-                className="border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/50 px-3 py-2 font-sans text-xs text-[var(--page-ink)]"
+                className="sketch-note-slip px-3.5 py-2 text-xs text-[var(--page-ink)]"
               >
                 {statusMessage}
               </p>
             )}
 
-            <div className="mt-1 flex items-center justify-between gap-3">
+            <div className="mt-1 flex items-center justify-between gap-3 pt-1">
               {mode === 'profile' ? (
                 <button
                   type="button"
                   onClick={() => void onLogout()}
-                  className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-2 font-sans text-xs text-[var(--page-accent)] hover:underline"
+                  className="font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-2 text-[14.5px] text-[var(--page-accent)] underline-offset-4 hover:underline"
                 >
                   <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Sair</span>
+                  <span>sair</span>
                 </button>
               ) : (
-                <span className="font-sans text-[11px] text-[var(--page-ink-soft)]">
+                <span className="font-sketch text-[13px] text-[var(--page-ink-soft)] opacity-85">
                   {mode === 'register'
                     ? 'sem e-mail obrigatório'
                     : 'acesso rápido'}
@@ -1033,15 +1199,15 @@ function VisitorAuthModal({
               <button
                 type="submit"
                 disabled={submitting || avatarBusy}
-                className="inline-flex min-h-[42px] cursor-pointer items-center justify-center border-[1.5px] border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-2 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-55"
+                className="sketch-stamp-btn font-sketch inline-flex min-h-[42px] cursor-pointer items-center justify-center px-5 py-1.5 text-[15px] whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {submitting
-                  ? 'Salvando...'
+                  ? 'salvando...'
                   : mode === 'profile'
-                    ? 'Salvar perfil'
+                    ? 'salvar ficha'
                     : mode === 'register'
-                      ? 'Criar conta'
-                      : 'Entrar'}
+                      ? 'criar conta'
+                      : 'entrar'}
               </button>
             </div>
           </form>

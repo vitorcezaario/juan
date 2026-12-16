@@ -10,7 +10,10 @@ import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { VisitorAccountMenu } from './components/VisitorAccountMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
-import { VisitorAuthProvider } from './contexts/VisitorAuthContext';
+import {
+  APP_NAVIGATE_EVENT,
+  VisitorAuthProvider,
+} from './contexts/VisitorAuthContext';
 import {
   EffectsPreferenceProvider,
   useEffectsPreference,
@@ -18,7 +21,9 @@ import {
 import { prefetchPublicPortfolio } from './lib/portfolioData';
 import { stopPreviewAudio } from './lib/previewAudio';
 import { ArtesPage } from './pages/ArtesPage';
+import { DiarioPage } from './pages/DiarioPage';
 import { FotosPage } from './pages/FotosPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { RecomendacoesPage } from './pages/RecomendacoesPage';
 import { RecadosPage } from './pages/RecadosPage';
 import { SobrePage } from './pages/SobrePage';
@@ -65,6 +70,12 @@ const ROUTE_SEO: Record<
       'Recomendações musicais de artistas e álbuns por fr0ggyArt, com fichas completas, discografia e prévias de 30 segundos.',
     robots: 'index, follow',
   },
+  '/diario': {
+    title: 'Diário — fr0ggyArt',
+    description:
+      'Notas de caderno, bastidores de desenho, reflexões e músicas do momento no diário pessoal de fr0ggyArt.',
+    robots: 'index, follow',
+  },
   '/recados': {
     title: 'Caderno de Recados — fr0ggyArt',
     description:
@@ -78,6 +89,14 @@ const ROUTE_SEO: Record<
     robots: 'index, follow',
   },
 };
+
+type AppView =
+  | { kind: 'page'; route: PageRoute }
+  | { kind: 'diary-entry'; slug: string }
+  | { kind: 'profile'; username: string };
+
+const PROFILE_PATH_RE = /^\/@([a-z0-9][a-z0-9._-]{2,23})$/i;
+const DIARY_ENTRY_PATH_RE = /^\/diario\/([a-z0-9][a-z0-9-]{0,79})$/i;
 
 function upsertMetaTag(
   selector: string,
@@ -94,32 +113,50 @@ function upsertMetaTag(
   el.setAttribute('content', content);
 }
 
-function isKnownPublicPath(pathname: string): boolean {
+function parseAppView(pathname: string): AppView | null {
   const normalized = pathname.replace(/\/+$/, '') || '/';
-  return (
+  if (
     normalized === '/' ||
     normalized === '/fotos' ||
     normalized === '/recomendacoes' ||
+    normalized === '/diario' ||
     normalized === '/recados' ||
     normalized === '/sobre'
-  );
+  ) {
+    return { kind: 'page', route: normalized };
+  }
+
+  const diaryMatch = DIARY_ENTRY_PATH_RE.exec(normalized);
+  if (diaryMatch) {
+    return { kind: 'diary-entry', slug: diaryMatch[1].toLowerCase() };
+  }
+
+  const profileMatch = PROFILE_PATH_RE.exec(normalized);
+  if (profileMatch) {
+    return { kind: 'profile', username: profileMatch[1].toLowerCase() };
+  }
+
+  return null;
 }
 
-function resolveRoute(pathname: string): PageRoute {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
-  if (normalized === '/fotos') {
-    return '/fotos';
-  }
-  if (normalized === '/recomendacoes') {
-    return '/recomendacoes';
-  }
-  if (normalized === '/recados') {
-    return '/recados';
-  }
-  if (normalized === '/sobre') {
-    return '/sobre';
-  }
-  return '/';
+function isKnownPublicPath(pathname: string): boolean {
+  return parseAppView(pathname) !== null;
+}
+
+function resolveAppView(pathname: string): AppView {
+  return parseAppView(pathname) ?? { kind: 'page', route: '/' };
+}
+
+function getAppViewPath(view: AppView): string {
+  if (view.kind === 'diary-entry') return `/diario/${view.slug}`;
+  if (view.kind === 'profile') return `/@${view.username}`;
+  return view.route;
+}
+
+function getAppViewNavRoute(view: AppView): PageRoute | null {
+  if (view.kind === 'page') return view.route;
+  if (view.kind === 'diary-entry') return '/diario';
+  return null;
 }
 
 function resolveInitialTheme(): SiteTheme {
@@ -157,12 +194,15 @@ export default function App() {
 function AppShell() {
   const prefersReducedMotion = useReducedMotion();
   const { shouldReduceEffects } = useEffectsPreference();
-  const [currentRoute, setCurrentRoute] = useState<PageRoute>(() =>
-    resolveRoute(window.location.pathname),
+  const [currentView, setCurrentView] = useState<AppView>(() =>
+    resolveAppView(window.location.pathname),
   );
   const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [theme, setTheme] = useState<SiteTheme>(resolveInitialTheme);
+
+  const navRoute = getAppViewNavRoute(currentView);
+  const viewKey = getAppViewPath(currentView);
 
   // Redireciona silenciosamente caminhos não públicos (incluindo /admin) para /
   useEffect(() => {
@@ -178,7 +218,18 @@ function AppShell() {
   }, [isStudioOpen]);
 
   useEffect(() => {
-    const seo = isStudioOpen ? STUDIO_SEO : ROUTE_SEO[currentRoute];
+    const seo = isStudioOpen
+      ? STUDIO_SEO
+      : currentView.kind === 'profile'
+        ? {
+            title: `@${currentView.username} — fr0ggyArt`,
+            description: `Ficha pública de @${currentView.username} no caderno de fr0ggyArt.`,
+            robots: 'index, follow',
+          }
+        : currentView.kind === 'diary-entry'
+          ? ROUTE_SEO['/diario']
+          : ROUTE_SEO[currentView.route];
+
     document.title = seo.title;
     upsertMetaTag('meta[name="description"]', 'name', 'description', seo.description);
     upsertMetaTag('meta[name="robots"]', 'name', 'robots', seo.robots);
@@ -198,7 +249,8 @@ function AppShell() {
     );
 
     if (!isStudioOpen) {
-      const canonicalUrl = `${window.location.origin}${currentRoute === '/' ? '/' : currentRoute}`;
+      const canonicalPath = getAppViewPath(currentView);
+      const canonicalUrl = `${window.location.origin}${canonicalPath}`;
       upsertMetaTag('meta[property="og:url"]', 'property', 'og:url', canonicalUrl);
       let canonicalLink = document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
       if (!canonicalLink) {
@@ -208,7 +260,7 @@ function AppShell() {
       }
       canonicalLink.setAttribute('href', canonicalUrl);
     }
-  }, [currentRoute, isStudioOpen]);
+  }, [currentView, isStudioOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -227,6 +279,17 @@ function AppShell() {
     void prefetchPublicPortfolio();
   }, []);
 
+  const navigateToPath = useCallback((rawPath: string) => {
+    const nextView = resolveAppView(rawPath);
+    const nextPath = getAppViewPath(nextView);
+    setIsStudioOpen(false);
+    if (window.location.pathname !== nextPath) {
+      window.history.pushState(null, '', nextPath);
+    }
+    setCurrentView(nextView);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, []);
+
   useEffect(() => {
     const handlePageShow = (event: PageTransitionEvent) => {
       if (event.persisted) {
@@ -240,27 +303,31 @@ function AppShell() {
         window.history.replaceState(null, '', '/');
       }
       setIsStudioOpen(false);
-      setCurrentRoute(resolveRoute(window.location.pathname));
+      setCurrentView(resolveAppView(window.location.pathname));
+    };
+
+    const handleCustomNavigate = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string }>).detail;
+      if (detail && typeof detail.path === 'string') {
+        navigateToPath(detail.path);
+      }
     };
 
     window.addEventListener('pageshow', handlePageShow);
     window.addEventListener('popstate', handlePopState);
+    window.addEventListener(APP_NAVIGATE_EVENT, handleCustomNavigate);
     return () => {
       window.removeEventListener('pageshow', handlePageShow);
       window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener(APP_NAVIGATE_EVENT, handleCustomNavigate);
     };
-  }, []);
+  }, [navigateToPath]);
 
   const handleNavigate = useCallback(
     (route: PageRoute) => {
-      setIsStudioOpen(false);
-      if (route !== currentRoute) {
-        window.history.pushState(null, '', route);
-        setCurrentRoute(route);
-      }
-      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      navigateToPath(route);
     },
-    [currentRoute],
+    [navigateToPath],
   );
 
   const handleOpenStudio = useCallback(() => {
@@ -326,7 +393,7 @@ function AppShell() {
         {!isStudioOpen && (
           <header className="relative z-10 w-full max-w-[900px] pt-10 sm:px-12 sm:pt-0 md:px-14">
             <SiteNav
-              currentRoute={currentRoute}
+              currentRoute={navRoute}
               onNavigate={handleNavigate}
             />
           </header>
@@ -338,16 +405,18 @@ function AppShell() {
           className={`relative z-10 flex w-full flex-1 justify-center focus:outline-none ${
             isStudioOpen
               ? 'max-w-[1080px] items-start pt-4 sm:pt-6'
-              : currentRoute === '/fotos'
+              : navRoute === '/fotos'
                 ? 'max-w-[1040px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
-                : currentRoute === '/recomendacoes'
+                : navRoute === '/recomendacoes'
                   ? 'max-w-[1000px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
-                  : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
+                  : currentView.kind === 'profile' || navRoute === '/diario'
+                    ? 'max-w-[900px] items-start pt-2.5 pb-4 sm:pt-5 sm:pb-6'
+                    : 'max-w-[900px] items-start pt-2.5 pb-4 sm:items-center sm:pt-5 sm:pb-6'
           }`}
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={isStudioOpen ? 'studio' : currentRoute}
+              key={isStudioOpen ? 'studio' : viewKey}
               initial={
                 prefersReducedMotion || shouldReduceEffects
                   ? { opacity: 0 }
@@ -380,13 +449,22 @@ function AppShell() {
                     onNavigate={(route) => handleNavigate(route)}
                   />
                 </Suspense>
-              ) : currentRoute === '/recomendacoes' ? (
+              ) : currentView.kind === 'profile' ? (
+                <ProfilePage username={currentView.username} />
+              ) : currentView.kind === 'diary-entry' ? (
+                <DiarioPage
+                  activeSlug={currentView.slug}
+                  onOpenAdmin={handleOpenStudio}
+                />
+              ) : currentView.route === '/diario' ? (
+                <DiarioPage onOpenAdmin={handleOpenStudio} />
+              ) : currentView.route === '/recomendacoes' ? (
                 <RecomendacoesPage />
-              ) : currentRoute === '/recados' ? (
+              ) : currentView.route === '/recados' ? (
                 <RecadosPage />
-              ) : currentRoute === '/fotos' ? (
+              ) : currentView.route === '/fotos' ? (
                 <FotosPage />
-              ) : currentRoute === '/sobre' ? (
+              ) : currentView.route === '/sobre' ? (
                 <SobrePage onOpenAdmin={handleOpenStudio} />
               ) : (
                 <ArtesPage onOpenAdmin={handleOpenStudio} />
@@ -398,7 +476,7 @@ function AppShell() {
         {/* Rodapé discreto com miniplayer de vinil e botão de pausar efeitos */}
         {!isLoading && !isStudioOpen && (
           <SiteFooter
-            currentRoute={currentRoute}
+            currentRoute={navRoute}
             onNavigate={handleNavigate}
           />
         )}

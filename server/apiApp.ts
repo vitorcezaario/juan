@@ -41,7 +41,9 @@ import {
   clampDimension,
   clampSortOrder,
   clampString,
+  generateBlogSlugBase,
   generateId,
+  isValidBlogSlug,
   isValidCommentTargetType,
   isValidId,
   safeJsonParseArray,
@@ -51,7 +53,10 @@ import {
   sanitizePreviewTrack,
   sanitizeSignatureStrokes,
   sanitizeVariant,
+  sanitizeVisitorAccentInk,
   SERVER_LIMITS,
+  validateAuthorUsernameSetting,
+  validateBlogPostPayload,
   validateCommentBody,
   validateGuestbookSubmission,
   validateImageUrl,
@@ -70,8 +75,10 @@ import {
   checkVisitorAuthRateLimit,
   checkVisitorAvatarRateLimit,
   checkVisitorCommentRateLimit,
+  checkVisitorLikeRateLimit,
   clearVisitorSessionCookie,
   getPublicVisitorProfileByUsername,
+  getSiteAuthorUsername,
   loginVisitorAccount,
   registerVisitorAccount,
   removeVisitorAvatar,
@@ -194,7 +201,10 @@ async function checkGuestbookRateLimit(req: Request): Promise<{
   }
 }
 
-function serializeVisitorUser(user: VisitorUserProfile) {
+function serializeVisitorUser(
+  user: VisitorUserProfile,
+  authorUsername = '',
+) {
   return {
     id: user.id,
     username: user.username,
@@ -202,9 +212,15 @@ function serializeVisitorUser(user: VisitorUserProfile) {
     bio: user.bio,
     location: user.location,
     pronouns: user.pronouns,
+    statusNote: user.statusNote,
+    accentInk: user.accentInk,
+    doodleStrokes: user.doodleStrokes,
     avatarUrl: user.avatarUrl,
     socialLinks: user.socialLinks,
     createdAt: user.createdAt,
+    isSiteAuthor: Boolean(
+      authorUsername && authorUsername === user.username.toLowerCase(),
+    ),
   };
 }
 
@@ -230,25 +246,80 @@ function mapGuestbookRow(row: Record<string, unknown>) {
 function mapCommentRow(
   row: Record<string, unknown>,
   viewerUserId?: string | null,
+  authorUsername = '',
 ) {
   const userId = String(row.user_id ?? '');
   const username = String(row.username ?? '');
+  const targetType: CommentTargetType =
+    row.target_type === 'recommendation'
+      ? 'recommendation'
+      : row.target_type === 'blog'
+        ? 'blog'
+        : 'artwork';
   return {
     id: String(row.id),
-    targetType: (row.target_type === 'recommendation'
-      ? 'recommendation'
-      : 'artwork') as CommentTargetType,
+    targetType,
     targetId: String(row.target_id ?? ''),
+    parentId: String(row.parent_id ?? ''),
     userId,
     username,
     displayName: String(row.user_display_name || row.display_name || username),
     avatarUrl: String(row.user_avatar_url ?? ''),
+    accentInk: sanitizeVisitorAccentInk(row.user_accent_ink),
     body: String(row.body ?? ''),
     published: toBool(row.published),
     createdAt: Number(row.created_at ?? 0),
     updatedAt: Number(row.updated_at ?? 0),
     isOwner: Boolean(viewerUserId && userId && viewerUserId === userId),
+    isSiteAuthor: Boolean(
+      authorUsername && username && authorUsername === username.toLowerCase(),
+    ),
   };
+}
+
+function mapBlogPostRow(
+  row: Record<string, unknown>,
+  extras?: {
+    likeCount?: number;
+    likedByMe?: boolean;
+    commentCount?: number;
+  },
+) {
+  return {
+    id: String(row.id),
+    slug: String(row.slug ?? row.id),
+    title: String(row.title ?? ''),
+    body: String(row.body ?? ''),
+    mood: String(row.mood ?? ''),
+    listeningTo: String(row.listening_to ?? ''),
+    imageUrl: String(row.image_url ?? ''),
+    storagePath: String(row.storage_path ?? ''),
+    width: Number(row.width ?? 0) || 0,
+    height: Number(row.height ?? 0) || 0,
+    variant: sanitizeVariant(row.variant),
+    pinned: toBool(row.pinned),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+    likeCount: extras?.likeCount ?? 0,
+    likedByMe: Boolean(extras?.likedByMe),
+    commentCount: extras?.commentCount ?? 0,
+  };
+}
+
+function extractMediaIdFromRef(
+  imageUrl: unknown,
+  storagePath?: unknown,
+): string | null {
+  if (typeof imageUrl === 'string' && imageUrl.startsWith('media://')) {
+    const id = imageUrl.slice('media://'.length).trim();
+    return isValidId(id) ? id : null;
+  }
+  if (typeof storagePath === 'string' && storagePath.startsWith('media/')) {
+    const id = storagePath.slice('media/'.length).trim();
+    return isValidId(id) ? id : null;
+  }
+  return null;
 }
 
 function toBool(value: unknown): boolean {
@@ -602,6 +673,7 @@ export function createApiRouter(): Router {
         listeningRow,
         aboutRow,
         commentCountRows,
+        authorUsername,
       ] = await Promise.all([
         db.query(
           'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
@@ -626,12 +698,14 @@ export function createApiRouter(): Router {
            WHERE published = 1
            GROUP BY target_type, target_id`,
         ),
+        getSiteAuthorUsername(),
       ]);
 
       const commentCounts: {
         artwork: Record<string, number>;
         recommendation: Record<string, number>;
-      } = { artwork: {}, recommendation: {} };
+        blog: Record<string, number>;
+      } = { artwork: {}, recommendation: {}, blog: {} };
 
       for (const row of commentCountRows) {
         const count = Number(row.cnt ?? 0);
@@ -640,6 +714,8 @@ export function createApiRouter(): Router {
           commentCounts.artwork[String(row.target_id)] = count;
         } else if (row.target_type === 'recommendation') {
           commentCounts.recommendation[String(row.target_id)] = count;
+        } else if (row.target_type === 'blog') {
+          commentCounts.blog[String(row.target_id)] = count;
         }
       }
 
@@ -653,6 +729,7 @@ export function createApiRouter(): Router {
         },
         about: mapArtistProfileRow(aboutRow),
         commentCounts,
+        authorUsername,
       });
     } catch (error) {
       sendServerError(
@@ -2344,11 +2421,14 @@ export function createApiRouter(): Router {
   // ===========================================================================
   router.get('/user/me', async (req, res) => {
     try {
-      const session = await resolveVisitorSession(req);
+      const [session, authorUsername] = await Promise.all([
+        resolveVisitorSession(req),
+        getSiteAuthorUsername(),
+      ]);
       res.setHeader('Cache-Control', 'no-store');
       res.json({
         authenticated: Boolean(session),
-        user: session ? serializeVisitorUser(session.user) : null,
+        user: session ? serializeVisitorUser(session.user, authorUsername) : null,
       });
     } catch {
       res.setHeader('Cache-Control', 'no-store');
@@ -2385,9 +2465,10 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const authorUsername = await getSiteAuthorUsername();
       setVisitorSessionCookie(req, res, result.token);
       res.status(201).json({
-        user: serializeVisitorUser(result.user),
+        user: serializeVisitorUser(result.user, authorUsername),
       });
     } catch (error) {
       sendServerError(
@@ -2427,9 +2508,10 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const authorUsername = await getSiteAuthorUsername();
       setVisitorSessionCookie(req, res, result.token);
       res.json({
-        user: serializeVisitorUser(result.user),
+        user: serializeVisitorUser(result.user, authorUsername),
       });
     } catch (error) {
       sendServerError(
@@ -2479,6 +2561,9 @@ export function createApiRouter(): Router {
           bio: body.bio,
           location: body.location,
           pronouns: body.pronouns,
+          statusNote: body.statusNote,
+          accentInk: body.accentInk,
+          doodleStrokes: body.doodleStrokes,
           socialLinks: body.socialLinks,
           currentPassword: body.currentPassword,
           newPassword: body.newPassword,
@@ -2491,8 +2576,9 @@ export function createApiRouter(): Router {
         return;
       }
 
+      const authorUsername = await getSiteAuthorUsername();
       res.json({
-        user: serializeVisitorUser(result.user),
+        user: serializeVisitorUser(result.user, authorUsername),
         passwordChanged: result.passwordChanged,
       });
     } catch (error) {
@@ -2544,8 +2630,9 @@ export function createApiRouter(): Router {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      const authorUsername = await getSiteAuthorUsername();
       res.status(201).json({
-        user: serializeVisitorUser(result.user),
+        user: serializeVisitorUser(result.user, authorUsername),
       });
     } catch (error) {
       sendServerError(
@@ -2575,8 +2662,9 @@ export function createApiRouter(): Router {
         res.status(result.status).json({ error: result.error });
         return;
       }
+      const authorUsername = await getSiteAuthorUsername();
       res.json({
-        user: serializeVisitorUser(result.user),
+        user: serializeVisitorUser(result.user, authorUsername),
       });
     } catch (error) {
       sendServerError(
@@ -2590,25 +2678,726 @@ export function createApiRouter(): Router {
 
   router.get('/users/:username', async (req, res) => {
     try {
-      const profile = await getPublicVisitorProfileByUsername(
+      const found = await getPublicVisitorProfileByUsername(
         String(req.params.username ?? ''),
       );
-      if (!profile) {
+      if (!found) {
         res.status(404).json({ error: 'Perfil não encontrado.' });
         return;
       }
+
+      const { userId, ...profile } = found;
+      const db = await getDb();
+
+      const [
+        commentRows,
+        guestbookRows,
+        commentCountRow,
+        guestbookCountRow,
+        artworkRows,
+        recRows,
+        blogRows,
+      ] = await Promise.all([
+        db.query<{
+          id: string;
+          target_type: string;
+          target_id: string;
+          body: string;
+          created_at: number;
+        }>(
+          `SELECT id, target_type, target_id, body, created_at
+           FROM item_comments
+           WHERE user_id = $1 AND published = 1
+           ORDER BY created_at DESC
+           LIMIT 24`,
+          [userId],
+        ),
+        db.query(
+          `SELECT *
+           FROM guestbook_entries
+           WHERE user_id = $1 AND published = 1
+           ORDER BY created_at DESC
+           LIMIT 20`,
+          [userId],
+        ),
+        db.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM item_comments WHERE user_id = $1 AND published = 1',
+          [userId],
+        ),
+        db.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM guestbook_entries WHERE user_id = $1 AND published = 1',
+          [userId],
+        ),
+        db.query<{ id: string; title: string; alt: string }>(
+          'SELECT id, title, alt FROM artworks WHERE published = 1',
+        ),
+        db.query<{ id: string; artist: string; album: string; category: string }>(
+          'SELECT id, artist, album, category FROM recommendations WHERE published = 1',
+        ),
+        db.query<{ id: string; slug: string; title: string }>(
+          'SELECT id, slug, title FROM blog_posts WHERE published = 1',
+        ),
+      ]);
+
+      const artworkLabelMap = new Map<string, string>();
+      for (const r of artworkRows) {
+        artworkLabelMap.set(
+          String(r.id),
+          String(r.title || r.alt || 'Arte do mural'),
+        );
+      }
+      const recLabelMap = new Map<string, string>();
+      for (const r of recRows) {
+        recLabelMap.set(
+          String(r.id),
+          r.category === 'album' && r.album
+            ? `${r.album} — ${r.artist}`
+            : String(r.artist || r.album || 'Recomendação'),
+        );
+      }
+      const blogMap = new Map<string, { title: string; slug: string }>();
+      for (const r of blogRows) {
+        blogMap.set(String(r.id), {
+          title: String(r.title || 'Entrada do diário'),
+          slug: String(r.slug || r.id),
+        });
+      }
+
+      const recentComments = commentRows.map((c) => {
+        const targetType: CommentTargetType =
+          c.target_type === 'recommendation'
+            ? 'recommendation'
+            : c.target_type === 'blog'
+              ? 'blog'
+              : 'artwork';
+        const targetId = String(c.target_id);
+        let targetLabel = 'Publicação';
+        let targetSlug = '';
+        if (targetType === 'artwork') {
+          targetLabel = artworkLabelMap.get(targetId) ?? 'Arte do mural';
+        } else if (targetType === 'recommendation') {
+          targetLabel = recLabelMap.get(targetId) ?? 'Recomendação musical';
+        } else {
+          const entry = blogMap.get(targetId);
+          targetLabel = entry?.title ?? 'Entrada do diário';
+          targetSlug = entry?.slug ?? '';
+        }
+        return {
+          id: String(c.id),
+          targetType,
+          targetId,
+          targetLabel,
+          targetSlug,
+          body: String(c.body ?? ''),
+          createdAt: Number(c.created_at ?? 0),
+        };
+      });
+
+      const recentGuestbook = guestbookRows.map((row) =>
+        mapGuestbookRow({ ...row, user_avatar_url: profile.avatarUrl }),
+      );
+
       res.setHeader(
         'Cache-Control',
         'public, max-age=15, stale-while-revalidate=60',
       );
-      res.json({ profile });
+      res.json({
+        profile,
+        stats: {
+          commentCount: Number(commentCountRow?.cnt ?? 0) || 0,
+          guestbookCount: Number(guestbookCountRow?.cnt ?? 0) || 0,
+        },
+        recentComments,
+        recentGuestbook,
+      });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar perfil do visitante.' });
     }
   });
 
   // ===========================================================================
-  // Comentários em artes e recomendações (publicação imediata + moderação)
+  // Diário / Blog pessoal do artista (escrita exclusiva Admin + curtidas visitantes)
+  // ===========================================================================
+  router.get('/blog', async (req, res) => {
+    try {
+      const [db, session, authorUsername] = await Promise.all([
+        getDb(),
+        resolveVisitorSession(req),
+        getSiteAuthorUsername(),
+      ]);
+
+      const [postRows, likeCountRows, commentCountRows, myLikeRows] =
+        await Promise.all([
+          db.query(
+            `SELECT * FROM blog_posts
+             WHERE published = 1
+             ORDER BY pinned DESC, created_at DESC
+             LIMIT 100`,
+          ),
+          db.query<{ post_id: string; cnt: number }>(
+            'SELECT post_id, COUNT(*) AS cnt FROM blog_post_likes GROUP BY post_id',
+          ),
+          db.query<{ target_id: string; cnt: number }>(
+            `SELECT target_id, COUNT(*) AS cnt
+             FROM item_comments
+             WHERE target_type = 'blog' AND published = 1
+             GROUP BY target_id`,
+          ),
+          session
+            ? db.query<{ post_id: string }>(
+                'SELECT post_id FROM blog_post_likes WHERE user_id = $1',
+                [session.user.id],
+              )
+            : Promise.resolve([]),
+        ]);
+
+      const likeCountMap = new Map<string, number>();
+      for (const row of likeCountRows) {
+        likeCountMap.set(String(row.post_id), Number(row.cnt ?? 0) || 0);
+      }
+      const commentCountMap = new Map<string, number>();
+      for (const row of commentCountRows) {
+        commentCountMap.set(String(row.target_id), Number(row.cnt ?? 0) || 0);
+      }
+      const myLikes = new Set(myLikeRows.map((r) => String(r.post_id)));
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        items: postRows.map((row) => {
+          const id = String(row.id);
+          return mapBlogPostRow(row, {
+            likeCount: likeCountMap.get(id) ?? 0,
+            likedByMe: myLikes.has(id),
+            commentCount: commentCountMap.get(id) ?? 0,
+          });
+        }),
+        authorUsername,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/blog',
+        'Erro ao carregar as entradas do diário.',
+        error,
+      );
+    }
+  });
+
+  router.get('/blog/:slugOrId', async (req, res) => {
+    try {
+      const slugOrId = String(req.params.slugOrId ?? '').trim();
+      if (!isValidBlogSlug(slugOrId) && !isValidId(slugOrId)) {
+        res.status(400).json({ error: 'Entrada do diário inválida.' });
+        return;
+      }
+
+      const [db, session, authorUsername] = await Promise.all([
+        getDb(),
+        resolveVisitorSession(req),
+        getSiteAuthorUsername(),
+      ]);
+
+      const row = await db.queryOne(
+        `SELECT * FROM blog_posts
+         WHERE (slug = $1 OR id = $1) AND published = 1`,
+        [slugOrId],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Entrada do diário não encontrada.' });
+        return;
+      }
+
+      const postId = String(row.id);
+      const [likeCountRow, commentCountRow, myLikeRow] = await Promise.all([
+        db.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM blog_post_likes WHERE post_id = $1',
+          [postId],
+        ),
+        db.queryOne<{ cnt: number }>(
+          `SELECT COUNT(*) AS cnt
+           FROM item_comments
+           WHERE target_type = 'blog' AND target_id = $1 AND published = 1`,
+          [postId],
+        ),
+        session
+          ? db.queryOne<{ post_id: string }>(
+              'SELECT post_id FROM blog_post_likes WHERE post_id = $1 AND user_id = $2',
+              [postId, session.user.id],
+            )
+          : Promise.resolve(null),
+      ]);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        post: mapBlogPostRow(row, {
+          likeCount: Number(likeCountRow?.cnt ?? 0) || 0,
+          likedByMe: Boolean(myLikeRow),
+          commentCount: Number(commentCountRow?.cnt ?? 0) || 0,
+        }),
+        authorUsername,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/blog/detail',
+        'Erro ao carregar entrada do diário.',
+        error,
+      );
+    }
+  });
+
+  router.post('/blog/:id/like', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const postId = String(req.params.id ?? '');
+      if (!isValidId(postId)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({
+          error: 'Entre ou crie uma conta para curtir esta página do diário.',
+          authRequired: true,
+        });
+        return;
+      }
+
+      const rate = await checkVisitorLikeRateLimit(req, session.user.id);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Muitas ações seguidas. Aguarde um instante e tente novamente.',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const post = await db.queryOne<{ id: string }>(
+        'SELECT id FROM blog_posts WHERE id = $1 AND published = 1',
+        [postId],
+      );
+      if (!post) {
+        res.status(404).json({ error: 'Entrada do diário não encontrada.' });
+        return;
+      }
+
+      const existing = await db.queryOne<{ post_id: string }>(
+        'SELECT post_id FROM blog_post_likes WHERE post_id = $1 AND user_id = $2',
+        [postId, session.user.id],
+      );
+
+      let liked = false;
+      if (existing) {
+        await db.execute(
+          'DELETE FROM blog_post_likes WHERE post_id = $1 AND user_id = $2',
+          [postId, session.user.id],
+        );
+        liked = false;
+      } else {
+        await db.execute(
+          'INSERT INTO blog_post_likes (post_id, user_id, created_at) VALUES ($1, $2, $3)',
+          [postId, session.user.id, Date.now()],
+        );
+        liked = true;
+      }
+
+      const countRow = await db.queryOne<{ cnt: number }>(
+        'SELECT COUNT(*) AS cnt FROM blog_post_likes WHERE post_id = $1',
+        [postId],
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        liked,
+        likeCount: Number(countRow?.cnt ?? 0) || 0,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/blog/like',
+        'Não foi possível atualizar sua curtida agora.',
+        error,
+      );
+    }
+  });
+
+  router.get('/admin/blog', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const [postRows, likeCountRows, commentCountRows] = await Promise.all([
+        db.query(
+          'SELECT * FROM blog_posts ORDER BY pinned DESC, created_at DESC LIMIT 200',
+        ),
+        db.query<{ post_id: string; cnt: number }>(
+          'SELECT post_id, COUNT(*) AS cnt FROM blog_post_likes GROUP BY post_id',
+        ),
+        db.query<{ target_id: string; cnt: number }>(
+          `SELECT target_id, COUNT(*) AS cnt
+           FROM item_comments
+           WHERE target_type = 'blog'
+           GROUP BY target_id`,
+        ),
+      ]);
+
+      const likeCountMap = new Map<string, number>();
+      for (const row of likeCountRows) {
+        likeCountMap.set(String(row.post_id), Number(row.cnt ?? 0) || 0);
+      }
+      const commentCountMap = new Map<string, number>();
+      for (const row of commentCountRows) {
+        commentCountMap.set(String(row.target_id), Number(row.cnt ?? 0) || 0);
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        items: postRows.map((row) => {
+          const id = String(row.id);
+          return mapBlogPostRow(row, {
+            likeCount: likeCountMap.get(id) ?? 0,
+            commentCount: commentCountMap.get(id) ?? 0,
+          });
+        }),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/admin/blog',
+        'Erro ao carregar entradas do diário no Estúdio.',
+        error,
+      );
+    }
+  });
+
+  router.post('/admin/blog', requireAdminAuth, async (req, res) => {
+    try {
+      const parsed = validateBlogPostPayload(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const db = await getDb();
+      const d = parsed.data;
+      const id = generateId('blog');
+      const now = Date.now();
+
+      const baseSlug = generateBlogSlugBase(d.title);
+      let slug = baseSlug;
+      const existingSlug = await db.queryOne<{ id: string }>(
+        'SELECT id FROM blog_posts WHERE slug = $1',
+        [slug],
+      );
+      if (existingSlug) {
+        slug = `${baseSlug.slice(0, 52)}-${crypto.randomBytes(2).toString('hex')}`;
+      }
+
+      await db.execute(
+        `INSERT INTO blog_posts
+          (id, slug, title, body, mood, listening_to, image_url, storage_path, width, height, variant, pinned, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+        [
+          id,
+          slug,
+          d.title,
+          d.body,
+          d.mood,
+          d.listeningTo,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.pinned ? 1 : 0,
+          d.published ? 1 : 0,
+          now,
+          now,
+        ],
+      );
+
+      const mediaId = extractMediaIdFromRef(d.imageUrl, d.storagePath);
+      if (mediaId) {
+        await db
+          .execute(
+            'UPDATE media_assets SET published = $1, updated_at = $2 WHERE id = $3',
+            [d.published ? 1 : 0, now, mediaId],
+          )
+          .catch(() => {});
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        post: mapBlogPostRow({
+          id,
+          slug,
+          title: d.title,
+          body: d.body,
+          mood: d.mood,
+          listening_to: d.listeningTo,
+          image_url: d.imageUrl,
+          storage_path: d.storagePath,
+          width: d.width,
+          height: d.height,
+          variant: d.variant,
+          pinned: d.pinned ? 1 : 0,
+          published: d.published ? 1 : 0,
+          created_at: now,
+          updated_at: now,
+        }),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/admin/blog/create',
+        'Não foi possível salvar a entrada do diário.',
+        error,
+      );
+    }
+  });
+
+  router.patch('/admin/blog/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id ?? '');
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+
+      const db = await getDb();
+      const existing = await db.queryOne('SELECT * FROM blog_posts WHERE id = $1', [
+        id,
+      ]);
+      if (!existing) {
+        res.status(404).json({ error: 'Entrada do diário não encontrada.' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const merged = {
+        title: body.title !== undefined ? body.title : existing.title,
+        body: body.body !== undefined ? body.body : existing.body,
+        mood: body.mood !== undefined ? body.mood : existing.mood,
+        listeningTo:
+          body.listeningTo !== undefined
+            ? body.listeningTo
+            : existing.listening_to,
+        imageUrl:
+          body.imageUrl !== undefined ? body.imageUrl : existing.image_url,
+        storagePath:
+          body.storagePath !== undefined
+            ? body.storagePath
+            : existing.storage_path,
+        width: body.width !== undefined ? body.width : existing.width,
+        height: body.height !== undefined ? body.height : existing.height,
+        variant: body.variant !== undefined ? body.variant : existing.variant,
+        pinned:
+          body.pinned !== undefined ? body.pinned : toBool(existing.pinned),
+        published:
+          body.published !== undefined
+            ? body.published
+            : toBool(existing.published),
+      };
+
+      const parsed = validateBlogPostPayload(merged);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const d = parsed.data;
+      const now = Date.now();
+      await db.execute(
+        `UPDATE blog_posts
+         SET title = $1,
+             body = $2,
+             mood = $3,
+             listening_to = $4,
+             image_url = $5,
+             storage_path = $6,
+             width = $7,
+             height = $8,
+             variant = $9,
+             pinned = $10,
+             published = $11,
+             updated_at = $12
+         WHERE id = $13`,
+        [
+          d.title,
+          d.body,
+          d.mood,
+          d.listeningTo,
+          d.imageUrl,
+          d.storagePath,
+          d.width,
+          d.height,
+          d.variant,
+          d.pinned ? 1 : 0,
+          d.published ? 1 : 0,
+          now,
+          id,
+        ],
+      );
+
+      const oldMediaId = extractMediaIdFromRef(
+        existing.image_url,
+        existing.storage_path,
+      );
+      const newMediaId = extractMediaIdFromRef(d.imageUrl, d.storagePath);
+      if (oldMediaId && oldMediaId !== newMediaId) {
+        await db
+          .execute('DELETE FROM media_assets WHERE id = $1', [oldMediaId])
+          .catch(() => {});
+      }
+      if (newMediaId) {
+        await db
+          .execute(
+            'UPDATE media_assets SET published = $1, updated_at = $2 WHERE id = $3',
+            [d.published ? 1 : 0, now, newMediaId],
+          )
+          .catch(() => {});
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        post: mapBlogPostRow({
+          ...existing,
+          title: d.title,
+          body: d.body,
+          mood: d.mood,
+          listening_to: d.listeningTo,
+          image_url: d.imageUrl,
+          storage_path: d.storagePath,
+          width: d.width,
+          height: d.height,
+          variant: d.variant,
+          pinned: d.pinned ? 1 : 0,
+          published: d.published ? 1 : 0,
+          updated_at: now,
+        }),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/admin/blog/update',
+        'Não foi possível atualizar a entrada do diário.',
+        error,
+      );
+    }
+  });
+
+  router.delete('/admin/blog/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = String(req.params.id ?? '');
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+
+      const db = await getDb();
+      const existing = await db.queryOne<{
+        id: string;
+        image_url: string;
+        storage_path: string;
+      }>('SELECT id, image_url, storage_path FROM blog_posts WHERE id = $1', [
+        id,
+      ]);
+      if (!existing) {
+        res.status(404).json({ error: 'Entrada do diário não encontrada.' });
+        return;
+      }
+
+      await db.execute('DELETE FROM blog_posts WHERE id = $1', [id]);
+      await db
+        .execute('DELETE FROM blog_post_likes WHERE post_id = $1', [id])
+        .catch(() => {});
+      await db
+        .execute(
+          `DELETE FROM item_comments WHERE target_type = 'blog' AND target_id = $1`,
+          [id],
+        )
+        .catch(() => {});
+
+      const mediaId = extractMediaIdFromRef(
+        existing.image_url,
+        existing.storage_path,
+      );
+      if (mediaId) {
+        await db
+          .execute('DELETE FROM media_assets WHERE id = $1', [mediaId])
+          .catch(() => {});
+      }
+
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Entrada do diário removida (${id})`,
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/admin/blog/delete',
+        'Erro ao excluir entrada do diário.',
+        error,
+      );
+    }
+  });
+
+  // ===========================================================================
+  // Configurações de comunidade (identificação do @usuario oficial do autor)
+  // ===========================================================================
+  router.get('/admin/community-settings', requireAdminAuth, async (_req, res) => {
+    try {
+      const authorUsername = await getSiteAuthorUsername();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ authorUsername });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Erro ao carregar configurações da comunidade.' });
+    }
+  });
+
+  router.put('/admin/community-settings', requireAdminAuth, async (req, res) => {
+    try {
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const validated = validateAuthorUsernameSetting(body.authorUsername);
+      if (validated === null) {
+        res.status(400).json({
+          error:
+            'Informe um @usuário válido (3 a 24 caracteres, sem espaços) ou deixe em branco.',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const now = Date.now();
+      await db.execute(
+        `INSERT INTO fr0ggy_site_settings (id, listenbrainz_username, author_username, updated_at)
+         VALUES ($1, '', $2, $3)
+         ON CONFLICT (id) DO UPDATE SET
+           author_username = EXCLUDED.author_username,
+           updated_at = EXCLUDED.updated_at`,
+        ['community', validated, now],
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ authorUsername: validated });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Erro ao salvar configuração de autor.' });
+    }
+  });
+
+  // ===========================================================================
+  // Comentários em artes, recomendações e diário (com respostas de 1 nível)
   // ===========================================================================
   router.get('/comments', async (req, res) => {
     try {
@@ -2619,26 +3408,30 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const [db, session] = await Promise.all([
+      const [db, session, authorUsername] = await Promise.all([
         getDb(),
         resolveVisitorSession(req),
+        getSiteAuthorUsername(),
       ]);
       const rows = await db.query(
         `SELECT
            c.*,
            u.avatar_url AS user_avatar_url,
-           u.display_name AS user_display_name
+           u.display_name AS user_display_name,
+           u.accent_ink AS user_accent_ink
          FROM item_comments c
          LEFT JOIN site_users u ON u.id = c.user_id
          WHERE c.target_type = $1 AND c.target_id = $2 AND c.published = 1
          ORDER BY c.created_at DESC
-         LIMIT 100`,
+         LIMIT 150`,
         [targetType, targetId],
       );
 
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        items: rows.map((row) => mapCommentRow(row, session?.user.id)),
+        items: rows.map((row) =>
+          mapCommentRow(row, session?.user.id, authorUsername),
+        ),
       });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar comentários.' });
@@ -2681,33 +3474,78 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const db = await getDb();
+      const [db, authorUsername] = await Promise.all([
+        getDb(),
+        getSiteAuthorUsername(),
+      ]);
+
       const targetExists =
         body.targetType === 'artwork'
           ? await db.queryOne<{ id: string }>(
               'SELECT id FROM artworks WHERE id = $1 AND published = 1',
               [body.targetId],
             )
-          : await db.queryOne<{ id: string }>(
-              'SELECT id FROM recommendations WHERE id = $1 AND published = 1',
-              [body.targetId],
-            );
+          : body.targetType === 'recommendation'
+            ? await db.queryOne<{ id: string }>(
+                'SELECT id FROM recommendations WHERE id = $1 AND published = 1',
+                [body.targetId],
+              )
+            : await db.queryOne<{ id: string }>(
+                'SELECT id FROM blog_posts WHERE id = $1 AND published = 1',
+                [body.targetId],
+              );
 
       if (!targetExists) {
         res.status(404).json({ error: 'O item selecionado não foi encontrado.' });
         return;
       }
 
+      let resolvedParentId = '';
+      if (typeof body.parentId === 'string' && body.parentId.trim()) {
+        const rawParentId = body.parentId.trim();
+        if (!isValidId(rawParentId)) {
+          res.status(400).json({ error: 'Comentário pai inválido.' });
+          return;
+        }
+        const parentRow = await db.queryOne<{
+          id: string;
+          parent_id: string;
+          target_type: string;
+          target_id: string;
+          published: number;
+        }>(
+          'SELECT id, parent_id, target_type, target_id, published FROM item_comments WHERE id = $1',
+          [rawParentId],
+        );
+        if (
+          !parentRow ||
+          !toBool(parentRow.published) ||
+          parentRow.target_type !== body.targetType ||
+          parentRow.target_id !== body.targetId
+        ) {
+          res
+            .status(404)
+            .json({ error: 'O comentário respondido não foi encontrado.' });
+          return;
+        }
+        // Mantém profundidade máxima de 1 nível
+        resolvedParentId =
+          typeof parentRow.parent_id === 'string' && parentRow.parent_id.trim()
+            ? parentRow.parent_id.trim()
+            : parentRow.id;
+      }
+
       const id = generateId('cmt');
       const now = Date.now();
       await db.execute(
         `INSERT INTO item_comments
-          (id, target_type, target_id, user_id, username, display_name, body, published, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+          (id, target_type, target_id, parent_id, user_id, username, display_name, body, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         [
           id,
           body.targetType,
           body.targetId,
+          resolvedParentId,
           session.user.id,
           session.user.username,
           session.user.displayName,
@@ -2724,15 +3562,21 @@ export function createApiRouter(): Router {
           id,
           targetType: body.targetType,
           targetId: body.targetId,
+          parentId: resolvedParentId,
           userId: session.user.id,
           username: session.user.username,
           displayName: session.user.displayName,
           avatarUrl: session.user.avatarUrl,
+          accentInk: session.user.accentInk,
           body: textCheck.body,
           published: true,
           createdAt: now,
           updatedAt: now,
           isOwner: true,
+          isSiteAuthor: Boolean(
+            authorUsername &&
+              authorUsername === session.user.username.toLowerCase(),
+          ),
         },
       });
     } catch {
@@ -2783,7 +3627,10 @@ export function createApiRouter(): Router {
         return;
       }
 
-      await db.execute('DELETE FROM item_comments WHERE id = $1', [id]);
+      await db.execute(
+        'DELETE FROM item_comments WHERE id = $1 OR parent_id = $1',
+        [id],
+      );
       if (adminSession) {
         await recordSecurityEvent(
           'item_deleted',
@@ -2801,8 +3648,11 @@ export function createApiRouter(): Router {
 
   router.get('/admin/comments', requireAdminAuth, async (_req, res) => {
     try {
-      const db = await getDb();
-      const [commentRows, artworkRows, recRows] = await Promise.all([
+      const [db, authorUsername] = await Promise.all([
+        getDb(),
+        getSiteAuthorUsername(),
+      ]);
+      const [commentRows, artworkRows, recRows, blogRows] = await Promise.all([
         db.query(
           'SELECT * FROM item_comments ORDER BY created_at DESC LIMIT 300',
         ),
@@ -2811,6 +3661,9 @@ export function createApiRouter(): Router {
         ),
         db.query<{ id: string; artist: string; album: string; category: string }>(
           'SELECT id, artist, album, category FROM recommendations',
+        ),
+        db.query<{ id: string; title: string }>(
+          'SELECT id, title FROM blog_posts',
         ),
       ]);
 
@@ -2827,13 +3680,22 @@ export function createApiRouter(): Router {
             : String(row.artist || row.album || 'Recomendação');
         recLabelMap.set(String(row.id), label);
       }
+      const blogLabelMap = new Map<string, string>();
+      for (const row of blogRows) {
+        blogLabelMap.set(
+          String(row.id),
+          String(row.title || 'Entrada do diário'),
+        );
+      }
 
       const items = commentRows.map((row) => {
-        const mapped = mapCommentRow(row);
+        const mapped = mapCommentRow(row, null, authorUsername);
         const targetLabel =
           mapped.targetType === 'artwork'
             ? artworkLabelMap.get(mapped.targetId) ?? 'Arte removida'
-            : recLabelMap.get(mapped.targetId) ?? 'Recomendação removida';
+            : mapped.targetType === 'recommendation'
+              ? recLabelMap.get(mapped.targetId) ?? 'Recomendação removida'
+              : blogLabelMap.get(mapped.targetId) ?? 'Entrada removida';
         return {
           ...mapped,
           targetLabel,
@@ -2888,7 +3750,7 @@ export function createApiRouter(): Router {
       }
       const db = await getDb();
       const result = await db.execute(
-        'DELETE FROM item_comments WHERE id = $1',
+        'DELETE FROM item_comments WHERE id = $1 OR parent_id = $1',
         [id],
       );
       if (result.changes === 0) {
@@ -3099,10 +3961,12 @@ export function createApiRouter(): Router {
         artworkRows,
         photoRows,
         recRows,
+        blogRows,
         guestbookRows,
         commentRows,
         listeningRow,
         aboutRow,
+        authorUsername,
       ] = await Promise.all([
         db.query(
           'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
@@ -3112,6 +3976,9 @@ export function createApiRouter(): Router {
         ),
         db.query(
           'SELECT * FROM recommendations ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM blog_posts ORDER BY pinned DESC, created_at DESC',
         ),
         db.query(
           'SELECT * FROM guestbook_entries ORDER BY created_at DESC',
@@ -3127,39 +3994,48 @@ export function createApiRouter(): Router {
           'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
           ['main'],
         ),
+        getSiteAuthorUsername(),
       ]);
 
       const artworks = artworkRows.map(mapArtworkRow);
       const photos = photoRows.map(mapPhotoRow);
       const recommendations = recRows.map(mapRecommendationRow);
+      const blogPosts = blogRows.map((row) => mapBlogPostRow(row));
       const guestbook = guestbookRows.map(mapGuestbookRow);
-      const comments = commentRows.map((row) => mapCommentRow(row));
+      const comments = commentRows.map((row) =>
+        mapCommentRow(row, null, authorUsername),
+      );
 
       await recordSecurityEvent(
         'backup_exported',
         summarizeDeviceFromRequest(req),
-        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec., ${guestbook.length} recados, ${comments.length} comentários)`,
+        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec., ${blogPosts.length} diário, ${guestbook.length} recados, ${comments.length} comentários)`,
       );
 
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        schemaVersion: 3,
+        schemaVersion: 4,
         exportedAt: new Date().toISOString(),
         counts: {
           artworks: artworks.length,
           photos: photos.length,
           recommendations: recommendations.length,
+          blogPosts: blogPosts.length,
           guestbook: guestbook.length,
           comments: comments.length,
         },
         artworks,
         photos,
         recommendations,
+        blogPosts,
         guestbook,
         comments,
         settings: {
           listening: {
             listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
+          },
+          community: {
+            authorUsername,
           },
           about: mapArtistProfileRow(aboutRow),
         },

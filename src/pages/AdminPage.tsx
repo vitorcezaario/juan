@@ -43,7 +43,10 @@ import {
   deleteRecommendation,
   exportPortfolioBackupJson,
   extractImageDimensionsFromFile,
+  fetchAdminCommunitySettings,
   FIELD_LIMITS,
+  saveAdminCommunitySettings,
+  subscribeAdminBlogPosts,
   subscribeAdminComments,
   subscribeAdminGuestbook,
   subscribeAllCollectionAdmin,
@@ -60,6 +63,7 @@ import {
   validateOptionalHttpsUrl,
   type AdminCommentRecord,
   type ArtworkRecord,
+  type BlogPostRecord,
   type ExternalLinkItem,
   type GuestbookEntryRecord,
   type MediaPhotoItem,
@@ -82,6 +86,7 @@ import { LinksListEditor, MediaPhotosEditor } from '../components/AdminMusicEdit
 import { ListeningSettingsPanel } from '../components/ListeningSettingsPanel';
 import { AdminSecurityPanel } from '../components/AdminSecurityPanel';
 import { AdminAboutEditor } from '../components/AdminAboutEditor';
+import { AdminBlogManager } from '../components/AdminBlogManager';
 import {
   AdminArtistWizard,
   ARTIST_WIZARD_STEPS,
@@ -96,7 +101,7 @@ interface AdminPageProps {
   onNavigate?: (route: PageRoute) => void;
 }
 
-type AdminTab = PortfolioCollectionName | 'guestbook' | 'about';
+type AdminTab = PortfolioCollectionName | 'blog' | 'guestbook' | 'about';
 type AdminRecord = ArtworkRecord | PhotoRecord | RecommendationRecord;
 
 const VARIANTS: SketchVariant[] = ['a', 'b', 'c', 'd'];
@@ -142,6 +147,12 @@ const SECTION_TABS: {
     label: 'recomendações',
     route: '/recomendacoes',
     viewLabel: 'Ver recomendações',
+  },
+  {
+    id: 'blog',
+    label: 'diário',
+    route: '/diario',
+    viewLabel: 'Ver diário',
   },
   {
     id: 'guestbook',
@@ -234,14 +245,18 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [guestbookEntries, setGuestbookEntries] = useState<
     GuestbookEntryRecord[]
   >([]);
+  const [blogPosts, setBlogPosts] = useState<BlogPostRecord[]>([]);
+  const [blogNewSignal, setBlogNewSignal] = useState(0);
   const [adminComments, setAdminComments] = useState<AdminCommentRecord[]>([]);
   const [guestbookSubTab, setGuestbookSubTab] = useState<
     'guestbook' | 'comments'
   >('guestbook');
   const [commentFilter, setCommentFilter] = useState<
-    'all' | 'artwork' | 'recommendation' | 'hidden'
+    'all' | 'artwork' | 'recommendation' | 'blog' | 'hidden'
   >('all');
   const [commentSearch, setCommentSearch] = useState('');
+  const [authorHandleInput, setAuthorHandleInput] = useState('');
+  const [savingAuthorHandle, setSavingAuthorHandle] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -415,13 +430,30 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       setAdminComments,
       () => setLoadError('Erro ao carregar comentários do banco de dados.'),
     );
+    const unsubBlog = subscribeAdminBlogPosts(
+      setBlogPosts,
+      () => setLoadError('Erro ao carregar entradas do diário.'),
+    );
+
+    let settingsActive = true;
+    void fetchAdminCommunitySettings()
+      .then((res) => {
+        if (settingsActive) {
+          setAuthorHandleInput(res.authorUsername ?? '');
+        }
+      })
+      .catch(() => {
+        // Ignora caso ainda não configurado
+      });
 
     return () => {
+      settingsActive = false;
       unsubArtworks();
       unsubPhotos();
       unsubRecs();
       unsubGuestbook();
       unsubComments();
+      unsubBlog();
     };
   }, [authReady, isAdmin]);
 
@@ -1019,7 +1051,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   };
 
   const handleReorder = async (visibleIndex: number, delta: -1 | 1) => {
-    if (activeTab === 'guestbook' || activeTab === 'about') return;
+    if (activeTab === 'guestbook' || activeTab === 'about' || activeTab === 'blog') return;
     const itemA = displayedItems[visibleIndex];
     const itemB = displayedItems[visibleIndex + delta];
     if (!itemA || !itemB) return;
@@ -1041,7 +1073,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     item: AdminRecord,
     nextPublished: boolean,
   ) => {
-    if (activeTab === 'guestbook' || activeTab === 'about') return;
+    if (activeTab === 'guestbook' || activeTab === 'about' || activeTab === 'blog') return;
     try {
       const storagePaths =
         activeTab === 'recommendations'
@@ -1152,6 +1184,31 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
   };
 
+  const handleSaveAuthorHandle = async (event: FormEvent) => {
+    event.preventDefault();
+    if (savingAuthorHandle) return;
+    setSavingAuthorHandle(true);
+    setLoadError(null);
+    setStatusMessage(null);
+    try {
+      const res = await saveAdminCommunitySettings(authorHandleInput);
+      setAuthorHandleInput(res.authorUsername);
+      setStatusMessage(
+        res.authorUsername
+          ? `Conta @${res.authorUsername} marcada como autor nos comentários e perfil.`
+          : 'Marca de autor removida.',
+      );
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Não foi possível salvar o @ do autor.',
+      );
+    } finally {
+      setSavingAuthorHandle(false);
+    }
+  };
+
   const filteredAdminComments = useMemo(() => {
     const q = commentSearch.trim().toLowerCase();
     return adminComments.filter((item) => {
@@ -1162,6 +1219,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         commentFilter === 'recommendation' &&
         item.targetType !== 'recommendation'
       ) {
+        return false;
+      }
+      if (commentFilter === 'blog' && item.targetType !== 'blog') {
         return false;
       }
       if (commentFilter === 'hidden' && item.published) {
@@ -1447,6 +1507,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     artworks: artworks.length,
     photos: photos.length,
     recommendations: recommendations.length,
+    blog: blogPosts.length,
     guestbook: guestbookEntries.length,
     about: null,
   };
@@ -1456,12 +1517,18 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       ? 'nova arte'
       : activeTab === 'photos'
         ? 'nova foto'
-        : recSubTab === 'artist'
-          ? 'novo artista'
-          : 'novo álbum';
+        : activeTab === 'blog'
+          ? 'nova entrada'
+          : recSubTab === 'artist'
+            ? 'novo artista'
+            : 'novo álbum';
 
   const handlePrimaryAddClick = () => {
     if (activeTab === 'guestbook' || activeTab === 'about') return;
+    if (activeTab === 'blog') {
+      setBlogNewSignal((prev) => prev + 1);
+      return;
+    }
     if (activeTab === 'recommendations' && recSubTab === 'artist') {
       openNewArtistWizard();
     } else {
@@ -1792,6 +1859,20 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                 );
               })()}
           </div>
+        ) : activeTab === 'blog' ? (
+          <span className="text-xs tabular-nums text-[var(--page-ink-soft)]">
+            {blogPosts.length}{' '}
+            {blogPosts.length === 1 ? 'entrada no diário' : 'entradas no diário'}
+            {blogPosts.some((p) => !p.published) && (
+              <span className="text-[var(--page-accent)]">
+                {' · '}
+                {blogPosts.filter((p) => !p.published).length}{' '}
+                {blogPosts.filter((p) => !p.published).length === 1
+                  ? 'rascunho'
+                  : 'rascunhos'}
+              </span>
+            )}
+          </span>
         ) : activeTab === 'about' ? (
           <span className="text-xs text-[var(--page-ink-soft)]">
             Perfil público do artista exibido na aba Sobre
@@ -1921,9 +2002,55 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       {/* Lista centralizada e limpa */}
       {activeTab === 'about' ? (
         <AdminAboutEditor onSaved={(msg) => setStatusMessage(msg)} />
+      ) : activeTab === 'blog' ? (
+        <AdminBlogManager
+          posts={blogPosts}
+          openNewSignal={blogNewSignal}
+          onStatus={(msg) => {
+            setLoadError(null);
+            setStatusMessage(msg);
+          }}
+          onError={(msg) => {
+            setStatusMessage(null);
+            setLoadError(msg);
+          }}
+        />
       ) : activeTab === 'guestbook' ? (
         guestbookSubTab === 'comments' ? (
           <div className="flex flex-col gap-3">
+            {/* Conta oficial do autor para destacar respostas com "· autor" */}
+            <form
+              onSubmit={(e) => void handleSaveAuthorHandle(e)}
+              className="flex flex-wrap items-center justify-between gap-2.5 border border-dashed border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/45 px-3.5 py-2.5"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="font-sketch text-[14.5px] text-[var(--page-ink)]">
+                  conta oficial do autor nos comentários
+                </p>
+                <p className="text-[11px] text-[var(--page-ink-soft)]">
+                  Informe seu @ de visitante para exibir a marca discreta “· autor” quando você responder comentários.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={authorHandleInput}
+                  onChange={(e) => setAuthorHandleInput(e.target.value)}
+                  maxLength={FIELD_LIMITS.userUsernameMax}
+                  placeholder="@seu_usuario"
+                  aria-label="Usuário oficial do autor"
+                  className="min-h-[34px] w-40 border border-[var(--page-ink)]/30 bg-[var(--page-surface)] px-2.5 py-1 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingAuthorHandle}
+                  className="min-h-[34px] cursor-pointer border border-[var(--page-ink)] bg-[var(--page-ink)] px-3 py-1 text-xs font-medium text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:opacity-55"
+                >
+                  {savingAuthorHandle ? 'salvando...' : 'salvar'}
+                </button>
+              </div>
+            </form>
+
             {/* Filtro rápido e busca de comentários */}
             <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--page-ink)]/15 pb-3">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1932,6 +2059,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     { id: 'all', label: 'Todos' },
                     { id: 'artwork', label: 'Artes' },
                     { id: 'recommendation', label: 'Recomendações' },
+                    { id: 'blog', label: 'Diário' },
                     { id: 'hidden', label: 'Ocultos' },
                   ] as const
                 ).map((filterOpt) => (
@@ -2010,7 +2138,13 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                   return (
                     <div key={comment.id} className="pr-1.5 pb-1.5">
                       <SketchBox
-                        variant={comment.targetType === 'artwork' ? 'a' : 'b'}
+                        variant={
+                          comment.targetType === 'artwork'
+                            ? 'a'
+                            : comment.targetType === 'blog'
+                              ? 'c'
+                              : 'b'
+                        }
                         crosshatchShadow={false}
                         contentClassName="flex flex-wrap items-start justify-between gap-3.5 p-3.5 sm:flex-nowrap"
                       >
@@ -2022,13 +2156,25 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                             <span className="text-[11px] text-[var(--page-ink-soft)]">
                               @{comment.username}
                             </span>
+                            {comment.isSiteAuthor && (
+                              <span className="text-[11px] font-medium text-[var(--page-accent)]">
+                                · autor
+                              </span>
+                            )}
                             <span className="text-[11px] text-[var(--page-ink-soft)]">
                               ·{' '}
                               {comment.targetType === 'artwork'
                                 ? 'arte'
-                                : 'recomendação'}
+                                : comment.targetType === 'blog'
+                                  ? 'diário'
+                                  : 'recomendação'}
                               : {comment.targetLabel}
                             </span>
+                            {comment.parentId && (
+                              <span className="text-[11px] text-[var(--page-ink-soft)]">
+                                · resposta
+                              </span>
+                            )}
                             {dateLabel && (
                               <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
                                 · {dateLabel}

@@ -42,6 +42,7 @@ export const SERVER_LIMITS = {
   userBioMax: 240,
   userLocationMax: 60,
   userPronounsMax: 30,
+  userStatusNoteMax: 90,
   userMaxSocialLinks: 5,
   userSocialLabelMax: 32,
   userSocialUrlMax: 300,
@@ -51,6 +52,11 @@ export const SERVER_LIMITS = {
   userPasswordMax: 128,
   commentBodyMin: 2,
   commentBodyMax: 500,
+  blogTitleMax: 140,
+  blogBodyMin: 4,
+  blogBodyMax: 8000,
+  blogMoodMax: 60,
+  blogListeningMax: 100,
 } as const;
 
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -616,12 +622,12 @@ export function validateVisitorPassword(
   return { ok: true, password: raw };
 }
 
-export type CommentTargetType = 'artwork' | 'recommendation';
+export type CommentTargetType = 'artwork' | 'recommendation' | 'blog';
 
 export function isValidCommentTargetType(
   value: unknown,
 ): value is CommentTargetType {
-  return value === 'artwork' || value === 'recommendation';
+  return value === 'artwork' || value === 'recommendation' || value === 'blog';
 }
 
 export function validateCommentBody(
@@ -708,6 +714,150 @@ export function sanitizeVisitorPronouns(raw: unknown): string {
     typeof raw === 'string' ? raw : '',
     false,
   ).slice(0, SERVER_LIMITS.userPronounsMax);
+}
+
+export function sanitizeVisitorStatusNote(raw: unknown): string {
+  return stripUnsafeControlChars(
+    typeof raw === 'string' ? raw : '',
+    false,
+  ).slice(0, SERVER_LIMITS.userStatusNoteMax);
+}
+
+export type VisitorAccentInk = 'crimson' | 'cobalt' | 'ochre' | 'graphite';
+
+const VALID_VISITOR_ACCENT_INKS = new Set<VisitorAccentInk>([
+  'crimson',
+  'cobalt',
+  'ochre',
+  'graphite',
+]);
+
+export function sanitizeVisitorAccentInk(raw: unknown): VisitorAccentInk {
+  if (typeof raw === 'string') {
+    const cleaned = raw.trim().toLowerCase();
+    if (VALID_VISITOR_ACCENT_INKS.has(cleaned as VisitorAccentInk)) {
+      return cleaned as VisitorAccentInk;
+    }
+  }
+  return 'crimson';
+}
+
+export function parseStoredVisitorDoodleStrokes(raw: unknown): SignatureStroke[] {
+  const parsed = safeJsonParseArray<unknown>(raw);
+  return sanitizeSignatureStrokes(parsed);
+}
+
+export function validateAuthorUsernameSetting(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return '';
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().replace(/^@+/, '').toLowerCase();
+  if (!cleaned) return '';
+  if (
+    cleaned.length < SERVER_LIMITS.userUsernameMin ||
+    cleaned.length > SERVER_LIMITS.userUsernameMax ||
+    !/^[a-z0-9](?:[a-z0-9._]{1,22})[a-z0-9]$/.test(cleaned) ||
+    cleaned.includes('..')
+  ) {
+    return null;
+  }
+  return cleaned;
+}
+
+export interface SanitizedBlogPostInput {
+  title: string;
+  body: string;
+  mood: string;
+  listeningTo: string;
+  imageUrl: string;
+  storagePath: string;
+  width: number;
+  height: number;
+  variant: 'a' | 'b' | 'c' | 'd';
+  pinned: boolean;
+  published: boolean;
+}
+
+export function generateBlogSlugBase(title: string): string {
+  const ascii = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return ascii || 'nota-do-diario';
+}
+
+export function isValidBlogSlug(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value);
+}
+
+export function validateBlogPostPayload(
+  rawBody: unknown,
+):
+  | { ok: true; data: SanitizedBlogPostInput }
+  | { ok: false; error: string } {
+  if (!rawBody || typeof rawBody !== 'object') {
+    return { ok: false, error: 'Dados da entrada do diário inválidos.' };
+  }
+  const rec = rawBody as Record<string, unknown>;
+  const title = stripUnsafeControlChars(
+    typeof rec.title === 'string' ? rec.title : '',
+    false,
+  ).slice(0, SERVER_LIMITS.blogTitleMax);
+
+  if (title.length < 2) {
+    return { ok: false, error: 'Escreva um título para a entrada do diário.' };
+  }
+
+  const body = stripUnsafeControlChars(
+    typeof rec.body === 'string' ? rec.body : '',
+    true,
+  ).slice(0, SERVER_LIMITS.blogBodyMax);
+
+  if (body.length < SERVER_LIMITS.blogBodyMin) {
+    return { ok: false, error: 'Escreva o texto da entrada antes de salvar.' };
+  }
+
+  const mood = stripUnsafeControlChars(
+    typeof rec.mood === 'string' ? rec.mood : '',
+    false,
+  ).slice(0, SERVER_LIMITS.blogMoodMax);
+
+  const listeningTo = stripUnsafeControlChars(
+    typeof rec.listeningTo === 'string' ? rec.listeningTo : '',
+    false,
+  ).slice(0, SERVER_LIMITS.blogListeningMax);
+
+  let imageUrl = '';
+  if (typeof rec.imageUrl === 'string' && rec.imageUrl.trim()) {
+    const validated = validateImageUrl(rec.imageUrl);
+    if (!validated) {
+      return { ok: false, error: 'Imagem da entrada inválida.' };
+    }
+    imageUrl = validated;
+  }
+
+  const storagePath = imageUrl
+    ? clampString(rec.storagePath, SERVER_LIMITS.storagePath)
+    : '';
+
+  return {
+    ok: true,
+    data: {
+      title,
+      body,
+      mood,
+      listeningTo,
+      imageUrl,
+      storagePath,
+      width: imageUrl ? clampDimension(rec.width) : 0,
+      height: imageUrl ? clampDimension(rec.height) : 0,
+      variant: sanitizeVariant(rec.variant),
+      pinned: Boolean(rec.pinned),
+      published: rec.published === undefined ? true : Boolean(rec.published),
+    },
+  };
 }
 
 function normalizeSocialUrl(

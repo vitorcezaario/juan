@@ -307,6 +307,7 @@ interface SignatureSvgProps {
   strokes: SignatureStroke[];
   className?: string;
   strokeWidth?: number;
+  strokeColor?: string;
   label?: string;
 }
 
@@ -317,6 +318,7 @@ export function SignatureSvg({
   strokes,
   className = 'h-12 w-full',
   strokeWidth = 2.2,
+  strokeColor = 'var(--page-ink)',
   label = 'Assinatura à mão',
 }: SignatureSvgProps) {
   if (!strokes || strokes.length === 0) return null;
@@ -338,7 +340,7 @@ export function SignatureSvg({
           <path
             key={idx}
             d={d}
-            stroke="var(--page-ink)"
+            stroke={strokeColor}
             strokeWidth={strokeWidth}
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -354,6 +356,9 @@ interface SignaturePadProps {
   strokes: SignatureStroke[];
   onChange: (next: SignatureStroke[]) => void;
   disabled?: boolean;
+  strokeColor?: string;
+  heading?: string;
+  placeholder?: string;
 }
 
 /**
@@ -364,6 +369,9 @@ export function SignaturePad({
   strokes,
   onChange,
   disabled = false,
+  strokeColor = 'var(--page-ink)',
+  heading = 'Assinatura ou rabisco à mão (opcional)',
+  placeholder = 'rabisque ou assine aqui com o mouse ou dedo',
 }: SignaturePadProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [activeStroke, setActiveStroke] = useState<SignatureStroke | null>(null);
@@ -535,7 +543,7 @@ export function SignaturePad({
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2 text-xs text-[var(--page-ink-soft)]">
-        <span>Assinatura ou rabisco à mão (opcional)</span>
+        <span>{heading}</span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -570,7 +578,7 @@ export function SignaturePad({
             aria-hidden="true"
             className="font-sketch pointer-events-none absolute inset-0 flex items-center justify-center px-3 text-center text-sm text-[var(--page-ink-soft)] opacity-50 select-none"
           >
-            rabisque ou assine aqui com o mouse ou dedo
+            {placeholder}
           </span>
         )}
 
@@ -595,7 +603,7 @@ export function SignaturePad({
             <path
               key={idx}
               d={strokeToSmoothPath(stroke)}
-              stroke="var(--page-ink)"
+              stroke={strokeColor}
               strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -607,13 +615,13 @@ export function SignaturePad({
               cx={activeStroke[0][0]}
               cy={activeStroke[0][1]}
               r={1.1}
-              fill="var(--page-accent)"
+              fill={strokeColor}
             />
           )}
           {activeStroke && activeStroke.length >= 2 && (
             <path
               d={strokeToSmoothPath(activeStroke)}
-              stroke="var(--page-accent)"
+              stroke={strokeColor}
               strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"

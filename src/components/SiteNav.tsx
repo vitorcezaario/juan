@@ -2,10 +2,16 @@ import { Fragment } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { SketchDivider } from './SketchPrimitives';
 
-export type PageRoute = '/' | '/fotos' | '/recomendacoes' | '/recados' | '/sobre';
+export type PageRoute =
+  | '/'
+  | '/fotos'
+  | '/recomendacoes'
+  | '/diario'
+  | '/recados'
+  | '/sobre';
 
 interface SiteNavProps {
-  currentRoute: PageRoute;
+  currentRoute: PageRoute | null;
   onNavigate: (route: PageRoute) => void;
 }
 
@@ -13,6 +19,7 @@ const NAV_ITEMS: { route: PageRoute; label: string }[] = [
   { route: '/', label: 'artes' },
   { route: '/fotos', label: 'fotos' },
   { route: '/recomendacoes', label: 'recomendações' },
+  { route: '/diario', label: 'diário' },
   { route: '/recados', label: 'recados' },
   { route: '/sobre', label: 'sobre' },
 ];

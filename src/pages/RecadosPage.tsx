@@ -182,21 +182,21 @@ export function RecadosPage() {
                 setConfirmationText(null);
               }}
               aria-expanded={composerOpen}
-              className={`inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 border-[1.5px] px-4 py-2 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+              className={`font-sketch inline-flex min-h-[42px] shrink-0 cursor-pointer items-center gap-2 px-4 py-1.5 text-[15px] whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
                 composerOpen
-                  ? 'border-[var(--page-ink)] bg-[var(--page-surface-inner)]/70 text-[var(--page-ink)]'
-                  : 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)] hover:opacity-90'
+                  ? 'sketch-stamp-btn-secondary'
+                  : 'sketch-stamp-btn'
               }`}
             >
               <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{composerOpen ? 'Fechar folha' : 'Assinar caderno'}</span>
+              <span>{composerOpen ? 'fechar folha' : 'assinar caderno'}</span>
             </button>
           </div>
 
           {confirmationText && (
             <p
               role="status"
-              className="border border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]/55 px-3.5 py-2 text-xs text-[var(--page-ink)]"
+              className="sketch-note-slip px-4 py-2.5 text-xs text-[var(--page-ink)]"
             >
               {confirmationText}
             </p>
@@ -220,17 +220,17 @@ export function RecadosPage() {
                       : { opacity: 0, y: -6 }
                   }
                   transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  className="flex flex-col gap-3 border border-dashed border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]/30 p-5 sm:flex-row sm:items-center sm:justify-between"
+                  className="sketch-note-slip flex flex-col gap-3.5 p-5 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex flex-col gap-1">
-                    <p className="font-sketch text-base text-[var(--page-ink)]">
+                    <p className="font-sketch text-[17px] leading-snug text-[var(--page-ink)]">
                       entre com uma conta para assinar o caderno
                     </p>
-                    <p className="font-sans text-xs leading-relaxed text-[var(--page-ink-soft)]">
-                      seu @usuário fica vinculado ao bilhete e à sua assinatura desenhada à mão.
+                    <p className="text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                      seu @usuário e sua foto ficam vinculados ao bilhete e à sua assinatura desenhada à mão.
                     </p>
                   </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 flex-wrap items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() =>
@@ -239,9 +239,9 @@ export function RecadosPage() {
                           'Entre na sua conta para assinar o caderno de recados.',
                         )
                       }
-                      className="inline-flex min-h-[40px] cursor-pointer items-center border border-[var(--page-ink)] px-4 py-1.5 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+                      className="sketch-stamp-btn-secondary font-sketch inline-flex min-h-[40px] cursor-pointer items-center px-4 py-1 text-[14.5px] whitespace-nowrap"
                     >
-                      Entrar
+                      entrar
                     </button>
                     <button
                       type="button"
@@ -251,9 +251,9 @@ export function RecadosPage() {
                           'Crie uma conta rápida para deixar seu recado e assinatura.',
                         )
                       }
-                      className="inline-flex min-h-[40px] cursor-pointer items-center border border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1.5 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                      className="sketch-stamp-btn font-sketch inline-flex min-h-[40px] cursor-pointer items-center px-4 py-1 text-[14.5px] whitespace-nowrap"
                     >
-                      Criar conta
+                      criar conta
                     </button>
                   </div>
                 </motion.div>
@@ -273,7 +273,7 @@ export function RecadosPage() {
                     : { opacity: 0, y: -6 }
                 }
                 transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="flex flex-col gap-3.5 border border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]/30 p-4 sm:p-5"
+                className="sketch-note-slip flex flex-col gap-4 p-4 sm:p-5"
               >
                 {/* Campo oculto antispam (invisível para pessoas) */}
                 <div aria-hidden="true" className="sr-only">
@@ -290,8 +290,12 @@ export function RecadosPage() {
                   </label>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-ink)]/12 pb-2 font-sans text-xs text-[var(--page-ink-soft)]">
-                  <span className="inline-flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--page-ink)]/20 pb-2.5 text-xs text-[var(--page-ink-soft)]">
+                  <button
+                    type="button"
+                    onClick={() => openProfileCard(user.username)}
+                    className="inline-flex cursor-pointer items-center gap-2 transition-colors hover:text-[var(--page-ink)]"
+                  >
                     <VisitorAvatar
                       src={user.avatarUrl}
                       name={user.displayName}
@@ -301,16 +305,18 @@ export function RecadosPage() {
                     />
                     <span>
                       assinando como{' '}
-                      <strong className="font-medium text-[var(--page-ink)]">
+                      <strong className="font-medium text-[var(--page-accent)]">
                         @{user.username}
                       </strong>
                     </span>
-                  </span>
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Nome na assinatura *</span>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                      nome na assinatura *
+                    </span>
                     <input
                       type="text"
                       required
@@ -318,27 +324,34 @@ export function RecadosPage() {
                       onChange={(e) => setAuthor(e.target.value)}
                       maxLength={FIELD_LIMITS.guestbookAuthor}
                       placeholder={user.displayName}
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm"
                     />
                   </label>
 
-                  <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>De onde você passa (opcional)</span>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                      de onde você passa{' '}
+                      <span className="text-[11px] text-[var(--page-ink-soft)]">
+                        (opcional)
+                      </span>
+                    </span>
                     <input
                       type="text"
                       value={location}
                       onChange={(e) => setLocation(e.target.value)}
                       maxLength={FIELD_LIMITS.guestbookLocation}
                       placeholder="Ex.: Belo Horizonte - MG"
-                      className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                      className="sketch-field min-h-[40px] w-full px-3 py-1.5 text-sm"
                     />
                   </label>
                 </div>
 
-                <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>Seu recado *</span>
-                    <span className="text-[11px] tabular-nums opacity-75">
+                <label className="flex flex-col gap-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="font-sketch text-[14px] text-[var(--page-ink)]">
+                      seu recado *
+                    </span>
+                    <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-80">
                       {message.length} / {FIELD_LIMITS.guestbookMessage}
                     </span>
                   </div>
@@ -350,7 +363,7 @@ export function RecadosPage() {
                     maxLength={FIELD_LIMITS.guestbookMessage}
                     aria-describedby="guestbook-privacy-notice"
                     placeholder="Escreva uma nota curta, uma música ou algo que chamou atenção..."
-                    className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-2 text-sm leading-relaxed text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                    className="sketch-field sketch-notebook-lined w-full resize-y px-3 py-1.5 text-sm"
                   />
                 </label>
 
@@ -361,7 +374,7 @@ export function RecadosPage() {
                 />
 
                 {formError && (
-                  <p role="alert" className="text-xs text-[var(--page-accent)]">
+                  <p role="alert" className="text-xs font-medium text-[var(--page-accent)]">
                     {formError}
                   </p>
                 )}
@@ -377,7 +390,7 @@ export function RecadosPage() {
                 </p>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2.5">
                     {entries.length > 0 && (
                       <button
                         type="button"
@@ -386,19 +399,19 @@ export function RecadosPage() {
                           setComposerOpen(false);
                           setFormError(null);
                         }}
-                        className="inline-flex min-h-[40px] cursor-pointer items-center px-3.5 py-2 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                        className="font-sketch inline-flex min-h-[40px] cursor-pointer items-center px-3.5 py-2 text-[14px] text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
                       >
-                        Cancelar
+                        cancelar
                       </button>
                     )}
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="inline-flex min-h-[42px] cursor-pointer items-center gap-1.5 border border-[var(--page-ink)] bg-[var(--page-ink)] px-5 py-2 text-xs font-medium whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-55"
+                      className="sketch-stamp-btn font-sketch inline-flex min-h-[42px] cursor-pointer items-center gap-2 px-5 py-1.5 text-[15px] whitespace-nowrap disabled:cursor-wait disabled:opacity-55"
                     >
                       <Send className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
-                        {submitting ? 'Enviando...' : 'Enviar para aprovação'}
+                        {submitting ? 'enviando...' : 'enviar para aprovação'}
                       </span>
                     </button>
                   </div>
@@ -468,7 +481,7 @@ export function RecadosPage() {
                         className="h-full w-full"
                         contentClassName="flex h-full flex-col justify-between gap-4 px-5 py-5"
                       >
-                        <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--page-ink)]">
+                        <p className="whitespace-pre-line text-[14.5px] leading-[1.7] text-[var(--page-ink)]">
                           {entry.message}
                         </p>
 
@@ -501,7 +514,7 @@ export function RecadosPage() {
                                   <span className="font-sketch text-[15px] text-[var(--page-ink)] group-hover:text-[var(--page-accent)] group-hover:underline">
                                     {entry.author}
                                   </span>
-                                  <span className="font-sans text-[11px] text-[var(--page-ink-soft)]">
+                                  <span className="text-[11px] text-[var(--page-ink-soft)]">
                                     @{entry.username}
                                   </span>
                                 </span>

@@ -3,14 +3,20 @@ import type { Request, Response } from 'express';
 import { getDb } from './db.ts';
 import {
   generateId,
+  parseStoredVisitorDoodleStrokes,
   parseStoredVisitorSocialLinks,
+  sanitizeSignatureStrokes,
+  sanitizeVisitorAccentInk,
   sanitizeVisitorBio,
   sanitizeVisitorDisplayName,
   sanitizeVisitorLocation,
   sanitizeVisitorPronouns,
+  sanitizeVisitorStatusNote,
   validateVisitorPassword,
   validateVisitorSocialLinks,
   validateVisitorUsername,
+  type SignatureStroke,
+  type VisitorAccentInk,
   type VisitorSocialLink,
 } from './validators.ts';
 
@@ -24,6 +30,8 @@ const VISITOR_COMMENT_RATE_WINDOW_MS = 10 * 60 * 1000;
 const VISITOR_COMMENT_RATE_MAX = 12;
 const VISITOR_AVATAR_RATE_WINDOW_MS = 15 * 60 * 1000;
 const VISITOR_AVATAR_RATE_MAX = 12;
+const VISITOR_LIKE_RATE_WINDOW_MS = 5 * 60 * 1000;
+const VISITOR_LIKE_RATE_MAX = 60;
 
 // Hash fixo usado para equalizar tempo de resposta quando o usuário não existe
 const DUMMY_PASSWORD_HASH =
@@ -36,6 +44,9 @@ export interface VisitorUserProfile {
   bio: string;
   location: string;
   pronouns: string;
+  statusNote: string;
+  accentInk: VisitorAccentInk;
+  doodleStrokes: SignatureStroke[];
   avatarUrl: string;
   socialLinks: VisitorSocialLink[];
   status: 'active' | 'blocked';
@@ -48,9 +59,13 @@ export interface PublicVisitorProfile {
   bio: string;
   location: string;
   pronouns: string;
+  statusNote: string;
+  accentInk: VisitorAccentInk;
+  doodleStrokes: SignatureStroke[];
   avatarUrl: string;
   socialLinks: VisitorSocialLink[];
   createdAt: number;
+  isSiteAuthor: boolean;
 }
 
 export interface VisitorSessionContext {
@@ -287,6 +302,29 @@ export async function checkVisitorAvatarRateLimit(req: Request, userId: string) 
   );
 }
 
+export async function checkVisitorLikeRateLimit(req: Request, userId: string) {
+  return consumeRateLimit(
+    hashRateKey('ulike', `${userId}:${getClientIp(req)}`),
+    VISITOR_LIKE_RATE_WINDOW_MS,
+    VISITOR_LIKE_RATE_MAX,
+  );
+}
+
+export async function getSiteAuthorUsername(): Promise<string> {
+  try {
+    const db = await getDb();
+    const row = await db.queryOne<{ author_username: string }>(
+      'SELECT author_username FROM fr0ggy_site_settings WHERE id = $1',
+      ['community'],
+    );
+    return typeof row?.author_username === 'string'
+      ? row.author_username.trim().toLowerCase()
+      : '';
+  } catch {
+    return '';
+  }
+}
+
 function mapUserRow(row: Record<string, unknown>): VisitorUserProfile {
   const username = String(row.username ?? '');
   return {
@@ -296,6 +334,9 @@ function mapUserRow(row: Record<string, unknown>): VisitorUserProfile {
     bio: String(row.bio ?? ''),
     location: String(row.location ?? ''),
     pronouns: String(row.pronouns ?? ''),
+    statusNote: String(row.status_note ?? ''),
+    accentInk: sanitizeVisitorAccentInk(row.accent_ink),
+    doodleStrokes: parseStoredVisitorDoodleStrokes(row.doodle_strokes_json),
     avatarUrl: String(row.avatar_url ?? ''),
     socialLinks: parseStoredVisitorSocialLinks(row.social_links_json),
     status: row.status === 'blocked' ? 'blocked' : 'active',
@@ -364,6 +405,9 @@ export async function resolveVisitorSession(
     bio: string;
     location: string;
     pronouns: string;
+    status_note: string;
+    accent_ink: string;
+    doodle_strokes_json: string;
     avatar_url: string;
     social_links_json: string;
     status: string;
@@ -379,6 +423,9 @@ export async function resolveVisitorSession(
        u.bio,
        u.location,
        u.pronouns,
+       u.status_note,
+       u.accent_ink,
+       u.doodle_strokes_json,
        u.avatar_url,
        u.social_links_json,
        u.status,
@@ -421,6 +468,9 @@ export async function resolveVisitorSession(
       bio: String(row.bio ?? ''),
       location: String(row.location ?? ''),
       pronouns: String(row.pronouns ?? ''),
+      statusNote: String(row.status_note ?? ''),
+      accentInk: sanitizeVisitorAccentInk(row.accent_ink),
+      doodleStrokes: parseStoredVisitorDoodleStrokes(row.doodle_strokes_json),
       avatarUrl: String(row.avatar_url ?? ''),
       socialLinks: parseStoredVisitorSocialLinks(row.social_links_json),
       status: 'active',
@@ -502,6 +552,9 @@ export async function registerVisitorAccount(input: {
       bio: '',
       location: '',
       pronouns: '',
+      statusNote: '',
+      accentInk: 'crimson',
+      doodleStrokes: [],
       avatarUrl: '',
       socialLinks: [],
       status: 'active',
@@ -576,6 +629,9 @@ export async function updateVisitorProfile(
     bio?: unknown;
     location?: unknown;
     pronouns?: unknown;
+    statusNote?: unknown;
+    accentInk?: unknown;
+    doodleStrokes?: unknown;
     socialLinks?: unknown;
     currentPassword?: unknown;
     newPassword?: unknown;
@@ -592,6 +648,9 @@ export async function updateVisitorProfile(
     bio: string;
     location: string;
     pronouns: string;
+    status_note: string;
+    accent_ink: string;
+    doodle_strokes_json: string;
     avatar_url: string;
     social_links_json: string;
     password_hash: string;
@@ -620,6 +679,21 @@ export async function updateVisitorProfile(
     input.pronouns !== undefined
       ? sanitizeVisitorPronouns(input.pronouns)
       : String(row.pronouns ?? '');
+
+  const nextStatusNote =
+    input.statusNote !== undefined
+      ? sanitizeVisitorStatusNote(input.statusNote)
+      : String(row.status_note ?? '');
+
+  const nextAccentInk =
+    input.accentInk !== undefined
+      ? sanitizeVisitorAccentInk(input.accentInk)
+      : sanitizeVisitorAccentInk(row.accent_ink);
+
+  const nextDoodleStrokes =
+    input.doodleStrokes !== undefined
+      ? sanitizeSignatureStrokes(input.doodleStrokes)
+      : parseStoredVisitorDoodleStrokes(row.doodle_strokes_json);
 
   let nextSocialLinks = parseStoredVisitorSocialLinks(row.social_links_json);
   if (input.socialLinks !== undefined) {
@@ -669,15 +743,21 @@ export async function updateVisitorProfile(
          bio = $2,
          location = $3,
          pronouns = $4,
-         social_links_json = $5,
-         password_hash = $6,
-         updated_at = $7
-     WHERE id = $8`,
+         status_note = $5,
+         accent_ink = $6,
+         doodle_strokes_json = $7,
+         social_links_json = $8,
+         password_hash = $9,
+         updated_at = $10
+     WHERE id = $11`,
     [
       nextDisplayName,
       nextBio,
       nextLocation,
       nextPronouns,
+      nextStatusNote,
+      nextAccentInk,
+      JSON.stringify(nextDoodleStrokes),
       JSON.stringify(nextSocialLinks),
       nextPasswordHash,
       now,
@@ -705,6 +785,9 @@ export async function updateVisitorProfile(
       bio: nextBio,
       location: nextLocation,
       pronouns: nextPronouns,
+      statusNote: nextStatusNote,
+      accentInk: nextAccentInk,
+      doodleStrokes: nextDoodleStrokes,
       avatarUrl: String(row.avatar_url ?? ''),
       socialLinks: nextSocialLinks,
       status: 'active',
@@ -741,6 +824,9 @@ export async function updateVisitorAvatar(
     bio: string;
     location: string;
     pronouns: string;
+    status_note: string;
+    accent_ink: string;
+    doodle_strokes_json: string;
     avatar_storage_path: string;
     social_links_json: string;
     status: string;
@@ -795,6 +881,9 @@ export async function updateVisitorAvatar(
       bio: String(row.bio ?? ''),
       location: String(row.location ?? ''),
       pronouns: String(row.pronouns ?? ''),
+      statusNote: String(row.status_note ?? ''),
+      accentInk: sanitizeVisitorAccentInk(row.accent_ink),
+      doodleStrokes: parseStoredVisitorDoodleStrokes(row.doodle_strokes_json),
       avatarUrl,
       socialLinks: parseStoredVisitorSocialLinks(row.social_links_json),
       status: 'active',
@@ -817,6 +906,9 @@ export async function removeVisitorAvatar(
     bio: string;
     location: string;
     pronouns: string;
+    status_note: string;
+    accent_ink: string;
+    doodle_strokes_json: string;
     avatar_storage_path: string;
     social_links_json: string;
     status: string;
@@ -851,6 +943,9 @@ export async function removeVisitorAvatar(
       bio: String(row.bio ?? ''),
       location: String(row.location ?? ''),
       pronouns: String(row.pronouns ?? ''),
+      statusNote: String(row.status_note ?? ''),
+      accentInk: sanitizeVisitorAccentInk(row.accent_ink),
+      doodleStrokes: parseStoredVisitorDoodleStrokes(row.doodle_strokes_json),
       avatarUrl: '',
       socialLinks: parseStoredVisitorSocialLinks(row.social_links_json),
       status: 'active',
@@ -861,22 +956,29 @@ export async function removeVisitorAvatar(
 
 export async function getPublicVisitorProfileByUsername(
   rawUsername: string,
-): Promise<PublicVisitorProfile | null> {
+): Promise<(PublicVisitorProfile & { userId: string }) | null> {
   const normalized = rawUsername.trim().replace(/^@+/, '').toLowerCase();
   if (!normalized || normalized.length > 32) return null;
 
-  const db = await getDb();
+  const [db, authorUsername] = await Promise.all([
+    getDb(),
+    getSiteAuthorUsername(),
+  ]);
   const row = await db.queryOne<{
+    id: string;
     username: string;
     display_name: string;
     bio: string;
     location: string;
     pronouns: string;
+    status_note: string;
+    accent_ink: string;
+    doodle_strokes_json: string;
     avatar_url: string;
     social_links_json: string;
     created_at: number;
   }>(
-    `SELECT username, display_name, bio, location, pronouns, avatar_url, social_links_json, created_at
+    `SELECT id, username, display_name, bio, location, pronouns, status_note, accent_ink, doodle_strokes_json, avatar_url, social_links_json, created_at
      FROM site_users
      WHERE username = $1 AND status = 'active'`,
     [normalized],
@@ -885,14 +987,19 @@ export async function getPublicVisitorProfileByUsername(
   if (!row) return null;
   const username = String(row.username);
   return {
+    userId: String(row.id),
     username,
     displayName: String(row.display_name || username),
     bio: String(row.bio ?? ''),
     location: String(row.location ?? ''),
     pronouns: String(row.pronouns ?? ''),
+    statusNote: String(row.status_note ?? ''),
+    accentInk: sanitizeVisitorAccentInk(row.accent_ink),
+    doodleStrokes: parseStoredVisitorDoodleStrokes(row.doodle_strokes_json),
     avatarUrl: String(row.avatar_url ?? ''),
     socialLinks: parseStoredVisitorSocialLinks(row.social_links_json),
     createdAt: Number(row.created_at ?? 0),
+    isSiteAuthor: Boolean(authorUsername && authorUsername === username.toLowerCase()),
   };
 }
 

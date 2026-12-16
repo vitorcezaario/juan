@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { apiFetch, notifyTopicChanged } from '../lib/apiClient';
 import { prepareVisitorAvatarPayload } from '../lib/mediaStore';
+import type { SignatureStroke, VisitorAccentInk } from '../lib/portfolioData';
 
 export type VisitorSocialPlatform =
   | 'instagram'
@@ -33,9 +34,13 @@ export interface VisitorAccount {
   bio: string;
   location: string;
   pronouns: string;
+  statusNote: string;
+  accentInk: VisitorAccentInk;
+  doodleStrokes: SignatureStroke[];
   avatarUrl: string;
   socialLinks: VisitorSocialLink[];
   createdAt: number;
+  isSiteAuthor: boolean;
 }
 
 export interface PublicVisitorProfile {
@@ -44,12 +49,26 @@ export interface PublicVisitorProfile {
   bio: string;
   location: string;
   pronouns: string;
+  statusNote: string;
+  accentInk: VisitorAccentInk;
+  doodleStrokes: SignatureStroke[];
   avatarUrl: string;
   socialLinks: VisitorSocialLink[];
   createdAt: number;
+  isSiteAuthor: boolean;
 }
 
 export type VisitorAuthModalMode = 'login' | 'register' | 'profile';
+
+export const APP_NAVIGATE_EVENT = 'fr0ggy:navigate';
+
+export function dispatchAppNavigate(path: string): void {
+  window.dispatchEvent(
+    new CustomEvent<{ path: string }>(APP_NAVIGATE_EVENT, {
+      detail: { path },
+    }),
+  );
+}
 
 interface VisitorMeResponse {
   authenticated: boolean;
@@ -65,6 +84,18 @@ interface VisitorProfileResponse {
   passwordChanged?: boolean;
 }
 
+function normalizeAccentInk(raw: unknown): VisitorAccentInk {
+  if (
+    raw === 'crimson' ||
+    raw === 'cobalt' ||
+    raw === 'ochre' ||
+    raw === 'graphite'
+  ) {
+    return raw;
+  }
+  return 'crimson';
+}
+
 function normalizeVisitorAccount(
   raw: Partial<VisitorAccount> | null | undefined,
 ): VisitorAccount | null {
@@ -76,9 +107,13 @@ function normalizeVisitorAccount(
     bio: typeof raw.bio === 'string' ? raw.bio : '',
     location: typeof raw.location === 'string' ? raw.location : '',
     pronouns: typeof raw.pronouns === 'string' ? raw.pronouns : '',
+    statusNote: typeof raw.statusNote === 'string' ? raw.statusNote : '',
+    accentInk: normalizeAccentInk(raw.accentInk),
+    doodleStrokes: Array.isArray(raw.doodleStrokes) ? raw.doodleStrokes : [],
     avatarUrl: typeof raw.avatarUrl === 'string' ? raw.avatarUrl : '',
     socialLinks: Array.isArray(raw.socialLinks) ? raw.socialLinks : [],
     createdAt: Number(raw.createdAt ?? 0),
+    isSiteAuthor: Boolean(raw.isSiteAuthor),
   };
 }
 
@@ -110,6 +145,9 @@ interface VisitorAuthContextValue {
     bio?: string;
     location?: string;
     pronouns?: string;
+    statusNote?: string;
+    accentInk?: VisitorAccentInk;
+    doodleStrokes?: SignatureStroke[];
     socialLinks?: VisitorSocialLink[];
     currentPassword?: string;
     newPassword?: string;
@@ -170,7 +208,9 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   const openProfileCard = useCallback((username: string) => {
     const clean = username.trim().replace(/^@+/, '').toLowerCase();
     if (!clean) return;
-    setProfileCardUsername(clean);
+    setModalOpen(false);
+    setProfileCardUsername(null);
+    dispatchAppNavigate(`/@${clean}`);
   }, []);
 
   const closeProfileCard = useCallback(() => {
@@ -232,6 +272,9 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
       bio?: string;
       location?: string;
       pronouns?: string;
+      statusNote?: string;
+      accentInk?: VisitorAccentInk;
+      doodleStrokes?: SignatureStroke[];
       socialLinks?: VisitorSocialLink[];
       currentPassword?: string;
       newPassword?: string;

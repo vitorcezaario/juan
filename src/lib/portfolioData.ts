@@ -43,9 +43,14 @@ export const FIELD_LIMITS = {
   userBioMax: 240,
   userLocationMax: 60,
   userPronounsMax: 30,
+  userStatusNoteMax: 90,
   userMaxSocialLinks: 5,
   userSocialLabelMax: 32,
   userSocialUrlMax: 300,
+  blogTitleMax: 140,
+  blogBodyMax: 8000,
+  blogMoodMax: 60,
+  blogListeningMax: 100,
   aboutDisplayName: 80,
   aboutRole: 120,
   aboutBio: 2000,
@@ -182,21 +187,26 @@ export interface GuestbookEntryRecord {
   avatarUrl?: string;
 }
 
-export type CommentTargetType = 'artwork' | 'recommendation';
+export type CommentTargetType = 'artwork' | 'recommendation' | 'blog';
+
+export type VisitorAccentInk = 'crimson' | 'cobalt' | 'ochre' | 'graphite';
 
 export interface CommentRecord {
   id: string;
   targetType: CommentTargetType;
   targetId: string;
+  parentId?: string;
   userId: string;
   username: string;
   displayName: string;
   avatarUrl?: string;
+  accentInk?: VisitorAccentInk;
   body: string;
   published: boolean;
   createdAt: number;
   updatedAt?: number;
   isOwner?: boolean;
+  isSiteAuthor?: boolean;
 }
 
 export interface AdminCommentRecord extends CommentRecord {
@@ -206,6 +216,42 @@ export interface AdminCommentRecord extends CommentRecord {
 export interface CommentCountsMap {
   artwork: Record<string, number>;
   recommendation: Record<string, number>;
+  blog: Record<string, number>;
+}
+
+export interface BlogPostRecord {
+  id: string;
+  slug: string;
+  title: string;
+  body: string;
+  mood: string;
+  listeningTo: string;
+  imageUrl: string;
+  storagePath: string;
+  width: number;
+  height: number;
+  variant: SketchVariant;
+  pinned: boolean;
+  published: boolean;
+  createdAt: number;
+  updatedAt: number;
+  likeCount: number;
+  likedByMe: boolean;
+  commentCount: number;
+}
+
+export interface BlogPostInput {
+  title: string;
+  body: string;
+  mood?: string;
+  listeningTo?: string;
+  imageUrl?: string;
+  storagePath?: string;
+  width?: number;
+  height?: number;
+  variant?: SketchVariant;
+  pinned?: boolean;
+  published?: boolean;
 }
 
 export interface GuestbookSubmissionInput {
@@ -2064,11 +2110,12 @@ export async function deleteGuestbookEntry(id: string): Promise<void> {
 }
 
 // ============================================================================
-// Comentários em artes e recomendações (leitura pública + envio/remoção + admin)
+// Comentários em artes, recomendações e diário (com respostas de 1 nível)
 // ============================================================================
 let cachedCommentCounts: CommentCountsMap = {
   artwork: {},
   recommendation: {},
+  blog: {},
 };
 const commentCountListeners = new Set<(counts: CommentCountsMap) => void>();
 
@@ -2076,6 +2123,7 @@ function emitCommentCounts(): void {
   const snapshot: CommentCountsMap = {
     artwork: { ...cachedCommentCounts.artwork },
     recommendation: { ...cachedCommentCounts.recommendation },
+    blog: { ...cachedCommentCounts.blog },
   };
   for (const listener of commentCountListeners) {
     listener(snapshot);
@@ -2086,6 +2134,7 @@ function hydrateCommentCounts(
   raw?: {
     artwork?: Record<string, number>;
     recommendation?: Record<string, number>;
+    blog?: Record<string, number>;
   } | null,
 ): void {
   if (!raw || typeof raw !== 'object') return;
@@ -2096,6 +2145,7 @@ function hydrateCommentCounts(
       raw.recommendation && typeof raw.recommendation === 'object'
         ? { ...raw.recommendation }
         : {},
+    blog: raw.blog && typeof raw.blog === 'object' ? { ...raw.blog } : {},
   };
   emitCommentCounts();
 }
@@ -2104,6 +2154,7 @@ export function getCachedCommentCounts(): CommentCountsMap {
   return {
     artwork: { ...cachedCommentCounts.artwork },
     recommendation: { ...cachedCommentCounts.recommendation },
+    blog: { ...cachedCommentCounts.blog },
   };
 }
 
@@ -2156,6 +2207,7 @@ export async function fetchItemComments(
 export async function createItemComment(input: {
   targetType: CommentTargetType;
   targetId: string;
+  parentId?: string;
   body: string;
 }): Promise<CommentRecord> {
   const res = await apiFetch<{ comment: CommentRecord }>('/api/comments', {
@@ -2164,11 +2216,15 @@ export async function createItemComment(input: {
     body: {
       targetType: input.targetType,
       targetId: input.targetId,
+      ...(input.parentId ? { parentId: input.parentId } : {}),
       body: input.body.trim().slice(0, FIELD_LIMITS.commentBody),
     },
   });
   adjustCachedItemCommentCount(input.targetType, input.targetId, 1);
   notifyTopicChanged('comments');
+  if (input.targetType === 'blog') {
+    notifyTopicChanged('blog');
+  }
   return res.comment;
 }
 
@@ -2184,6 +2240,9 @@ export async function deleteItemComment(
     adjustCachedItemCommentCount(target.targetType, target.targetId, -1);
   }
   notifyTopicChanged('comments');
+  if (target?.targetType === 'blog') {
+    notifyTopicChanged('blog');
+  }
 }
 
 export function subscribeAdminComments(
@@ -2239,6 +2298,9 @@ export async function toggleAdminCommentPublished(
     );
   }
   notifyTopicChanged('comments');
+  if (target?.targetType === 'blog') {
+    notifyTopicChanged('blog');
+  }
 }
 
 export async function deleteAdminComment(
@@ -2254,5 +2316,265 @@ export async function deleteAdminComment(
     adjustCachedItemCommentCount(target.targetType, target.targetId, -1);
   }
   notifyTopicChanged('comments');
+  if (target?.targetType === 'blog') {
+    notifyTopicChanged('blog');
+  }
+}
+
+// ============================================================================
+// Diário / Blog Pessoal do Artista (leitura pública + curtidas + CRUD Estúdio)
+// ============================================================================
+let cachedPublishedBlogPosts: BlogPostRecord[] | null = null;
+
+export function getCachedPublishedBlogPosts(): BlogPostRecord[] | null {
+  return cachedPublishedBlogPosts;
+}
+
+export function subscribePublishedBlogPosts(
+  onData: (items: BlogPostRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  if (cachedPublishedBlogPosts) {
+    onData(cachedPublishedBlogPosts);
+  }
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: BlogPostRecord[] }>('/api/blog', {
+        cache: 'no-store',
+      });
+      if (!active) return;
+      const items = Array.isArray(res?.items) ? res.items : [];
+      cachedPublishedBlogPosts = items;
+      for (const item of items) {
+        setCachedItemCommentCount('blog', item.id, item.commentCount);
+      }
+      onData(items);
+    } catch (error) {
+      if (!active) return;
+      onError?.(
+        error instanceof Error
+          ? error
+          : new Error('Erro ao carregar entradas do diário.'),
+      );
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('blog', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function fetchBlogPostBySlugOrId(
+  slugOrId: string,
+): Promise<BlogPostRecord | null> {
+  const res = await apiFetch<{ post: BlogPostRecord }>(
+    `/api/blog/${encodeURIComponent(slugOrId)}`,
+    { cache: 'no-store' },
+  );
+  return res?.post ?? null;
+}
+
+export async function toggleBlogPostLike(
+  postId: string,
+): Promise<{ liked: boolean; likeCount: number }> {
+  const res = await apiFetch<{ liked: boolean; likeCount: number }>(
+    `/api/blog/${encodeURIComponent(postId)}/like`,
+    {
+      method: 'POST',
+      cache: 'no-store',
+    },
+  );
+  if (cachedPublishedBlogPosts) {
+    cachedPublishedBlogPosts = cachedPublishedBlogPosts.map((item) =>
+      item.id === postId
+        ? { ...item, likedByMe: res.liked, likeCount: res.likeCount }
+        : item,
+    );
+  }
+  return res;
+}
+
+export function subscribeAdminBlogPosts(
+  onData: (items: BlogPostRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: BlogPostRecord[] }>('/api/admin/blog', {
+        requireAuth: true,
+        cache: 'no-store',
+      });
+      if (!active) return;
+      onData(Array.isArray(res?.items) ? res.items : []);
+    } catch (error) {
+      if (!active) return;
+      onError?.(
+        error instanceof Error
+          ? error
+          : new Error('Erro ao carregar o diário no Estúdio.'),
+      );
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('blog', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function createBlogPost(
+  input: BlogPostInput,
+  imageFile?: File | null,
+): Promise<BlogPostRecord> {
+  let imageUrl = input.imageUrl ?? '';
+  let storagePath = input.storagePath ?? '';
+  let width = input.width ?? 0;
+  let height = input.height ?? 0;
+
+  if (imageFile) {
+    const uploaded = await uploadImageToMediaCollection(
+      imageFile,
+      input.published ?? true,
+    );
+    imageUrl = uploaded.url;
+    storagePath = uploaded.storagePath;
+    width = uploaded.width;
+    height = uploaded.height;
+  }
+
+  const res = await apiFetch<{ post: BlogPostRecord }>('/api/admin/blog', {
+    method: 'POST',
+    requireAuth: true,
+    body: {
+      title: clampString(input.title, FIELD_LIMITS.blogTitleMax),
+      body: input.body.trim().slice(0, FIELD_LIMITS.blogBodyMax),
+      mood: clampString(input.mood, FIELD_LIMITS.blogMoodMax),
+      listeningTo: clampString(input.listeningTo, FIELD_LIMITS.blogListeningMax),
+      imageUrl,
+      storagePath,
+      width,
+      height,
+      variant: sanitizeVariant(input.variant),
+      pinned: Boolean(input.pinned),
+      published: input.published ?? true,
+    },
+  });
+
+  cachedPublishedBlogPosts = null;
+  notifyTopicChanged('blog');
+  return res.post;
+}
+
+export async function updateBlogPost(
+  id: string,
+  input: Partial<BlogPostInput>,
+  imageFile?: File | null,
+  removeImage = false,
+): Promise<BlogPostRecord> {
+  const payload: Record<string, unknown> = {};
+  if (input.title !== undefined) {
+    payload.title = clampString(input.title, FIELD_LIMITS.blogTitleMax);
+  }
+  if (input.body !== undefined) {
+    payload.body = input.body.trim().slice(0, FIELD_LIMITS.blogBodyMax);
+  }
+  if (input.mood !== undefined) {
+    payload.mood = clampString(input.mood, FIELD_LIMITS.blogMoodMax);
+  }
+  if (input.listeningTo !== undefined) {
+    payload.listeningTo = clampString(
+      input.listeningTo,
+      FIELD_LIMITS.blogListeningMax,
+    );
+  }
+  if (input.variant !== undefined) {
+    payload.variant = sanitizeVariant(input.variant);
+  }
+  if (input.pinned !== undefined) {
+    payload.pinned = Boolean(input.pinned);
+  }
+  if (input.published !== undefined) {
+    payload.published = Boolean(input.published);
+  }
+
+  if (imageFile) {
+    const uploaded = await uploadImageToMediaCollection(
+      imageFile,
+      input.published ?? true,
+    );
+    payload.imageUrl = uploaded.url;
+    payload.storagePath = uploaded.storagePath;
+    payload.width = uploaded.width;
+    payload.height = uploaded.height;
+  } else if (removeImage) {
+    payload.imageUrl = '';
+    payload.storagePath = '';
+    payload.width = 0;
+    payload.height = 0;
+  }
+
+  const res = await apiFetch<{ post: BlogPostRecord }>(
+    `/api/admin/blog/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      requireAuth: true,
+      body: payload,
+    },
+  );
+
+  cachedPublishedBlogPosts = null;
+  notifyTopicChanged('blog');
+  return res.post;
+}
+
+export async function deleteBlogPost(id: string): Promise<void> {
+  await apiFetch(`/api/admin/blog/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+  cachedPublishedBlogPosts = null;
+  notifyTopicChanged('blog');
+  notifyTopicChanged('comments');
+}
+
+export async function fetchAdminCommunitySettings(): Promise<{
+  authorUsername: string;
+}> {
+  return apiFetch<{ authorUsername: string }>('/api/admin/community-settings', {
+    requireAuth: true,
+    cache: 'no-store',
+  });
+}
+
+export async function saveAdminCommunitySettings(
+  authorUsername: string,
+): Promise<{ authorUsername: string }> {
+  const res = await apiFetch<{ authorUsername: string }>(
+    '/api/admin/community-settings',
+    {
+      method: 'PUT',
+      requireAuth: true,
+      body: { authorUsername },
+    },
+  );
+  notifyTopicChanged('comments');
+  notifyTopicChanged('blog');
+  return res;
 }
 

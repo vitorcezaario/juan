@@ -5,6 +5,7 @@ type CollectionTopic =
   | 'listening'
   | 'guestbook'
   | 'comments'
+  | 'blog'
   | 'about';
 
 let memoryAdminToken: string | null = null;
@@ -84,6 +85,7 @@ export async function apiFetch<T>(
     path.startsWith('/api/user/') ||
     path.startsWith('/api/users/') ||
     path.startsWith('/api/comments') ||
+    path.startsWith('/api/blog') ||
     (path === '/api/guestbook' && method === 'POST');
 
   if (memoryAdminToken && (!isVisitorEndpoint || requireAuth)) {

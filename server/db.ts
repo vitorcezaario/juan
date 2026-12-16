@@ -153,6 +153,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS fr0ggy_site_settings (
     id TEXT PRIMARY KEY,
     listenbrainz_username TEXT NOT NULL DEFAULT '',
+    author_username TEXT NOT NULL DEFAULT '',
     updated_at BIGINT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS fr0ggy_artist_profile (
@@ -190,6 +191,9 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     bio TEXT NOT NULL DEFAULT '',
     location TEXT NOT NULL DEFAULT '',
     pronouns TEXT NOT NULL DEFAULT '',
+    status_note TEXT NOT NULL DEFAULT '',
+    accent_ink TEXT NOT NULL DEFAULT 'crimson',
+    doodle_strokes_json TEXT NOT NULL DEFAULT '[]',
     avatar_url TEXT NOT NULL DEFAULT '',
     avatar_storage_path TEXT NOT NULL DEFAULT '',
     social_links_json TEXT NOT NULL DEFAULT '[]',
@@ -212,6 +216,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     id TEXT PRIMARY KEY,
     target_type TEXT NOT NULL,
     target_id TEXT NOT NULL,
+    parent_id TEXT NOT NULL DEFAULT '',
     user_id TEXT NOT NULL,
     username TEXT NOT NULL,
     display_name TEXT NOT NULL DEFAULT '',
@@ -222,6 +227,32 @@ const SCHEMA_STATEMENTS: readonly string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_item_comments_target ON item_comments (target_type, target_id, published, created_at DESC)`,
   `CREATE INDEX IF NOT EXISTS idx_item_comments_created ON item_comments (created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS blog_posts (
+    id TEXT PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    mood TEXT NOT NULL DEFAULT '',
+    listening_to TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    storage_path TEXT NOT NULL DEFAULT '',
+    width INTEGER NOT NULL DEFAULT 0,
+    height INTEGER NOT NULL DEFAULT 0,
+    variant TEXT NOT NULL DEFAULT 'a',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_blog_posts_slug ON blog_posts (slug)`,
+  `CREATE INDEX IF NOT EXISTS idx_blog_posts_pub_order ON blog_posts (published, pinned DESC, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS blog_post_likes (
+    post_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (post_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_blog_post_likes_post ON blog_post_likes (post_id)`,
 ];
 
 const PG_SAFE_MIGRATIONS: readonly string[] = [
@@ -235,9 +266,15 @@ const PG_SAFE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS pronouns TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS status_note TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS accent_ink TEXT NOT NULL DEFAULT 'crimson'`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS doodle_strokes_json TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS avatar_storage_path TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS social_links_json TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE item_comments ADD COLUMN IF NOT EXISTS parent_id TEXT NOT NULL DEFAULT ''`,
+  `CREATE INDEX IF NOT EXISTS idx_item_comments_parent ON item_comments (parent_id)`,
+  `ALTER TABLE fr0ggy_site_settings ADD COLUMN IF NOT EXISTS author_username TEXT NOT NULL DEFAULT ''`,
 ];
 
 const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
@@ -300,6 +337,18 @@ const SQLITE_SITE_USER_COLUMNS: ReadonlyArray<{
     ddl: `ALTER TABLE site_users ADD COLUMN pronouns TEXT NOT NULL DEFAULT ''`,
   },
   {
+    name: 'status_note',
+    ddl: `ALTER TABLE site_users ADD COLUMN status_note TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'accent_ink',
+    ddl: `ALTER TABLE site_users ADD COLUMN accent_ink TEXT NOT NULL DEFAULT 'crimson'`,
+  },
+  {
+    name: 'doodle_strokes_json',
+    ddl: `ALTER TABLE site_users ADD COLUMN doodle_strokes_json TEXT NOT NULL DEFAULT '[]'`,
+  },
+  {
     name: 'avatar_url',
     ddl: `ALTER TABLE site_users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`,
   },
@@ -310,6 +359,26 @@ const SQLITE_SITE_USER_COLUMNS: ReadonlyArray<{
   {
     name: 'social_links_json',
     ddl: `ALTER TABLE site_users ADD COLUMN social_links_json TEXT NOT NULL DEFAULT '[]'`,
+  },
+];
+
+const SQLITE_COMMENT_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'parent_id',
+    ddl: `ALTER TABLE item_comments ADD COLUMN parent_id TEXT NOT NULL DEFAULT ''`,
+  },
+];
+
+const SQLITE_SITE_SETTINGS_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'author_username',
+    ddl: `ALTER TABLE fr0ggy_site_settings ADD COLUMN author_username TEXT NOT NULL DEFAULT ''`,
   },
 ];
 
@@ -611,6 +680,31 @@ export function getDb(): Promise<SqlDatabase> {
           const userColNames = new Set(existingUserCols.map((c) => String(c.name)));
           for (const col of SQLITE_SITE_USER_COLUMNS) {
             if (!userColNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingCommentCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(item_comments)',
+          );
+          const commentColNames = new Set(
+            existingCommentCols.map((c) => String(c.name)),
+          );
+          for (const col of SQLITE_COMMENT_COLUMNS) {
+            if (!commentColNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          await adapter.execute(
+            'CREATE INDEX IF NOT EXISTS idx_item_comments_parent ON item_comments (parent_id)',
+          );
+          const existingSettingsCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(fr0ggy_site_settings)',
+          );
+          const settingsColNames = new Set(
+            existingSettingsCols.map((c) => String(c.name)),
+          );
+          for (const col of SQLITE_SITE_SETTINGS_COLUMNS) {
+            if (!settingsColNames.has(col.name)) {
               await adapter.execute(col.ddl);
             }
           }

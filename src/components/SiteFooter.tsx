@@ -14,7 +14,7 @@ import {
 } from '../lib/previewAudio';
 
 interface SiteFooterProps {
-  currentRoute: PageRoute;
+  currentRoute: PageRoute | null;
   onNavigate: (route: PageRoute) => void;
 }
 
