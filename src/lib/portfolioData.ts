@@ -37,6 +37,15 @@ export const FIELD_LIMITS = {
   guestbookAuthor: 48,
   guestbookLocation: 48,
   guestbookMessage: 280,
+  commentBody: 500,
+  userUsernameMax: 24,
+  userDisplayNameMax: 40,
+  userBioMax: 240,
+  userLocationMax: 60,
+  userPronounsMax: 30,
+  userMaxSocialLinks: 5,
+  userSocialLabelMax: 32,
+  userSocialUrlMax: 300,
   aboutDisplayName: 80,
   aboutRole: 120,
   aboutBio: 2000,
@@ -168,6 +177,35 @@ export interface GuestbookEntryRecord {
   variant: SketchVariant;
   published: boolean;
   createdAt: number;
+  userId?: string;
+  username?: string;
+  avatarUrl?: string;
+}
+
+export type CommentTargetType = 'artwork' | 'recommendation';
+
+export interface CommentRecord {
+  id: string;
+  targetType: CommentTargetType;
+  targetId: string;
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarUrl?: string;
+  body: string;
+  published: boolean;
+  createdAt: number;
+  updatedAt?: number;
+  isOwner?: boolean;
+}
+
+export interface AdminCommentRecord extends CommentRecord {
+  targetLabel: string;
+}
+
+export interface CommentCountsMap {
+  artwork: Record<string, number>;
+  recommendation: Record<string, number>;
 }
 
 export interface GuestbookSubmissionInput {
@@ -749,6 +787,10 @@ export function prefetchPublicPortfolio(): Promise<void> {
         recommendations?: RecommendationRecord[];
         listening?: { listenbrainzUsername?: unknown };
         about?: unknown;
+        commentCounts?: {
+          artwork?: Record<string, number>;
+          recommendation?: Record<string, number>;
+        };
       }>('/api/bootstrap');
 
       const ts = Date.now();
@@ -777,6 +819,7 @@ export function prefetchPublicPortfolio(): Promise<void> {
       publicCache.timestamps.recommendations = ts;
       publicCache.timestamps.listening = ts;
       publicCache.timestamps.about = ts;
+      hydrateCommentCounts(data?.commentCounts);
       persistSessionCache();
 
       // Notifica assinantes já montados (evita tela vazia caso o fetch individual tenha falhado antes do bootstrap)
@@ -2019,3 +2062,197 @@ export async function deleteGuestbookEntry(id: string): Promise<void> {
   cachedPublishedGuestbook = null;
   notifyTopicChanged('guestbook');
 }
+
+// ============================================================================
+// Comentários em artes e recomendações (leitura pública + envio/remoção + admin)
+// ============================================================================
+let cachedCommentCounts: CommentCountsMap = {
+  artwork: {},
+  recommendation: {},
+};
+const commentCountListeners = new Set<(counts: CommentCountsMap) => void>();
+
+function emitCommentCounts(): void {
+  const snapshot: CommentCountsMap = {
+    artwork: { ...cachedCommentCounts.artwork },
+    recommendation: { ...cachedCommentCounts.recommendation },
+  };
+  for (const listener of commentCountListeners) {
+    listener(snapshot);
+  }
+}
+
+function hydrateCommentCounts(
+  raw?: {
+    artwork?: Record<string, number>;
+    recommendation?: Record<string, number>;
+  } | null,
+): void {
+  if (!raw || typeof raw !== 'object') return;
+  cachedCommentCounts = {
+    artwork:
+      raw.artwork && typeof raw.artwork === 'object' ? { ...raw.artwork } : {},
+    recommendation:
+      raw.recommendation && typeof raw.recommendation === 'object'
+        ? { ...raw.recommendation }
+        : {},
+  };
+  emitCommentCounts();
+}
+
+export function getCachedCommentCounts(): CommentCountsMap {
+  return {
+    artwork: { ...cachedCommentCounts.artwork },
+    recommendation: { ...cachedCommentCounts.recommendation },
+  };
+}
+
+export function subscribeCommentCounts(
+  onChange: (counts: CommentCountsMap) => void,
+): () => void {
+  commentCountListeners.add(onChange);
+  onChange(getCachedCommentCounts());
+  return () => {
+    commentCountListeners.delete(onChange);
+  };
+}
+
+export function setCachedItemCommentCount(
+  targetType: CommentTargetType,
+  targetId: string,
+  count: number,
+): void {
+  const safeCount = Math.max(0, Math.round(count));
+  if (safeCount === 0) {
+    delete cachedCommentCounts[targetType][targetId];
+  } else {
+    cachedCommentCounts[targetType][targetId] = safeCount;
+  }
+  emitCommentCounts();
+}
+
+export function adjustCachedItemCommentCount(
+  targetType: CommentTargetType,
+  targetId: string,
+  delta: number,
+): void {
+  const current = cachedCommentCounts[targetType][targetId] ?? 0;
+  setCachedItemCommentCount(targetType, targetId, current + delta);
+}
+
+export async function fetchItemComments(
+  targetType: CommentTargetType,
+  targetId: string,
+): Promise<CommentRecord[]> {
+  const res = await apiFetch<{ items: CommentRecord[] }>(
+    `/api/comments?targetType=${encodeURIComponent(targetType)}&targetId=${encodeURIComponent(targetId)}`,
+    { cache: 'no-store' },
+  );
+  const items = Array.isArray(res?.items) ? res.items : [];
+  setCachedItemCommentCount(targetType, targetId, items.length);
+  return items;
+}
+
+export async function createItemComment(input: {
+  targetType: CommentTargetType;
+  targetId: string;
+  body: string;
+}): Promise<CommentRecord> {
+  const res = await apiFetch<{ comment: CommentRecord }>('/api/comments', {
+    method: 'POST',
+    cache: 'no-store',
+    body: {
+      targetType: input.targetType,
+      targetId: input.targetId,
+      body: input.body.trim().slice(0, FIELD_LIMITS.commentBody),
+    },
+  });
+  adjustCachedItemCommentCount(input.targetType, input.targetId, 1);
+  notifyTopicChanged('comments');
+  return res.comment;
+}
+
+export async function deleteItemComment(
+  id: string,
+  target?: { targetType: CommentTargetType; targetId: string },
+): Promise<void> {
+  await apiFetch(`/api/comments/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    cache: 'no-store',
+  });
+  if (target) {
+    adjustCachedItemCommentCount(target.targetType, target.targetId, -1);
+  }
+  notifyTopicChanged('comments');
+}
+
+export function subscribeAdminComments(
+  onData: (items: AdminCommentRecord[]) => void,
+  onError?: (err: Error) => void,
+): () => void {
+  let active = true;
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: AdminCommentRecord[] }>(
+        '/api/admin/comments',
+        { requireAuth: true, cache: 'no-store' },
+      );
+      if (!active) return;
+      onData(Array.isArray(res?.items) ? res.items : []);
+    } catch (error) {
+      if (!active) return;
+      onError?.(
+        error instanceof Error
+          ? error
+          : new Error('Erro ao carregar comentários.'),
+      );
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('comments', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function toggleAdminCommentPublished(
+  id: string,
+  published: boolean,
+  target?: { targetType: CommentTargetType; targetId: string },
+): Promise<void> {
+  await apiFetch(`/api/admin/comments/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { published },
+  });
+  if (target) {
+    adjustCachedItemCommentCount(
+      target.targetType,
+      target.targetId,
+      published ? 1 : -1,
+    );
+  }
+  notifyTopicChanged('comments');
+}
+
+export async function deleteAdminComment(
+  id: string,
+  wasPublished: boolean,
+  target?: { targetType: CommentTargetType; targetId: string },
+): Promise<void> {
+  await apiFetch(`/api/admin/comments/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+  if (target && wasPublished) {
+    adjustCachedItemCommentCount(target.targetType, target.targetId, -1);
+  }
+  notifyTopicChanged('comments');
+}
+

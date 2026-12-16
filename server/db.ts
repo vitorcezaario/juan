@@ -178,9 +178,50 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     signature_strokes_json TEXT NOT NULL DEFAULT '[]',
     variant TEXT NOT NULL DEFAULT 'a',
     published INTEGER NOT NULL DEFAULT 1,
-    created_at BIGINT NOT NULL
+    created_at BIGINT NOT NULL,
+    user_id TEXT NOT NULL DEFAULT '',
+    username TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE INDEX IF NOT EXISTS idx_guestbook_pub_created ON guestbook_entries (published, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS site_users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL DEFAULT '',
+    bio TEXT NOT NULL DEFAULT '',
+    location TEXT NOT NULL DEFAULT '',
+    pronouns TEXT NOT NULL DEFAULT '',
+    avatar_url TEXT NOT NULL DEFAULT '',
+    avatar_storage_path TEXT NOT NULL DEFAULT '',
+    social_links_json TEXT NOT NULL DEFAULT '[]',
+    password_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_site_users_username ON site_users (username)`,
+  `CREATE TABLE IF NOT EXISTS site_user_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    last_seen_at BIGINT NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_site_user_sessions_user ON site_user_sessions (user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_site_user_sessions_expires ON site_user_sessions (expires_at)`,
+  `CREATE TABLE IF NOT EXISTS item_comments (
+    id TEXT PRIMARY KEY,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_item_comments_target ON item_comments (target_type, target_id, published, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_item_comments_created ON item_comments (created_at DESC)`,
 ];
 
 const PG_SAFE_MIGRATIONS: readonly string[] = [
@@ -189,6 +230,14 @@ const PG_SAFE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN IF NOT EXISTS last_seen_at BIGINT NOT NULL DEFAULT 0`,
   `ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS preview_track_json TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE recommendations ADD COLUMN IF NOT EXISTS featured INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE guestbook_entries ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE guestbook_entries ADD COLUMN IF NOT EXISTS username TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS pronouns TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS avatar_storage_path TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE site_users ADD COLUMN IF NOT EXISTS social_links_json TEXT NOT NULL DEFAULT '[]'`,
 ];
 
 const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
@@ -217,6 +266,50 @@ const SQLITE_RECOMMENDATION_COLUMNS: ReadonlyArray<{
   {
     name: 'featured',
     ddl: `ALTER TABLE recommendations ADD COLUMN featured INTEGER NOT NULL DEFAULT 0`,
+  },
+];
+
+const SQLITE_GUESTBOOK_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'user_id',
+    ddl: `ALTER TABLE guestbook_entries ADD COLUMN user_id TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'username',
+    ddl: `ALTER TABLE guestbook_entries ADD COLUMN username TEXT NOT NULL DEFAULT ''`,
+  },
+];
+
+const SQLITE_SITE_USER_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'bio',
+    ddl: `ALTER TABLE site_users ADD COLUMN bio TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'location',
+    ddl: `ALTER TABLE site_users ADD COLUMN location TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'pronouns',
+    ddl: `ALTER TABLE site_users ADD COLUMN pronouns TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'avatar_url',
+    ddl: `ALTER TABLE site_users ADD COLUMN avatar_url TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'avatar_storage_path',
+    ddl: `ALTER TABLE site_users ADD COLUMN avatar_storage_path TEXT NOT NULL DEFAULT ''`,
+  },
+  {
+    name: 'social_links_json',
+    ddl: `ALTER TABLE site_users ADD COLUMN social_links_json TEXT NOT NULL DEFAULT '[]'`,
   },
 ];
 
@@ -500,6 +593,24 @@ export function getDb(): Promise<SqlDatabase> {
           const recColNames = new Set(existingRecCols.map((c) => String(c.name)));
           for (const col of SQLITE_RECOMMENDATION_COLUMNS) {
             if (!recColNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingGbCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(guestbook_entries)',
+          );
+          const gbColNames = new Set(existingGbCols.map((c) => String(c.name)));
+          for (const col of SQLITE_GUESTBOOK_COLUMNS) {
+            if (!gbColNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingUserCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(site_users)',
+          );
+          const userColNames = new Set(existingUserCols.map((c) => String(c.name)));
+          for (const col of SQLITE_SITE_USER_COLUMNS) {
+            if (!userColNames.has(col.name)) {
               await adapter.execute(col.ddl);
             }
           }

@@ -8,6 +8,8 @@ import {
 } from '../components/SketchPrimitives';
 import { SignaturePad, SignatureSvg } from '../components/SignaturePad';
 import { TactilePaperTilt } from '../components/TactilePaperTilt';
+import { VisitorAvatar } from '../components/VisitorAvatar';
+import { useVisitorAuth } from '../contexts/VisitorAuthContext';
 import {
   FIELD_LIMITS,
   getCachedPublishedGuestbook,
@@ -44,6 +46,7 @@ function formatGuestbookDate(timestamp: number): string {
 
 export function RecadosPage() {
   const prefersReducedMotion = useReducedMotion();
+  const { user, isSignedIn, openAuthModal, openProfileCard } = useVisitorAuth();
   const [entries, setEntries] = useState<GuestbookEntryRecord[]>(
     getCachedPublishedGuestbook,
   );
@@ -62,6 +65,15 @@ export function RecadosPage() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmationText, setConfirmationText] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setAuthor((prev) => (prev.trim() ? prev : user.displayName));
+      if (user.location) {
+        setLocation((prev) => (prev.trim() ? prev : user.location));
+      }
+    }
+  }, [user]);
 
   useEffect(() => {
     return subscribePublishedGuestbook(
@@ -86,7 +98,12 @@ export function RecadosPage() {
     event.preventDefault();
     if (submitting) return;
 
-    const cleanAuthor = author.trim();
+    if (!isSignedIn || !user) {
+      openAuthModal('login', 'Entre ou crie uma conta para assinar o caderno de recados.');
+      return;
+    }
+
+    const cleanAuthor = author.trim() || user.displayName;
     const cleanMessage = message.trim();
     if (!cleanAuthor) {
       setFormError('Escreva seu nome ou apelido para assinar o caderno.');
@@ -112,7 +129,7 @@ export function RecadosPage() {
         website: websiteHoneypot,
       });
 
-      setAuthor('');
+      setAuthor(user.displayName);
       setLocation('');
       setMessage('');
       setSignatureStrokes([]);
@@ -185,9 +202,62 @@ export function RecadosPage() {
             </p>
           )}
 
-          {/* Folha dobrável de assinatura */}
+          {/* Folha dobrável de assinatura (exige conta logada para enviar) */}
           <AnimatePresence initial={false}>
             {composerOpen && (
+              !isSignedIn || !user ? (
+                <motion.div
+                  key="guestbook-auth-gate"
+                  initial={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, y: -6 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    prefersReducedMotion
+                      ? { opacity: 0 }
+                      : { opacity: 0, y: -6 }
+                  }
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex flex-col gap-3 border border-dashed border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]/30 p-5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex flex-col gap-1">
+                    <p className="font-sketch text-base text-[var(--page-ink)]">
+                      entre com uma conta para assinar o caderno
+                    </p>
+                    <p className="font-sans text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                      seu @usuário fica vinculado ao bilhete e à sua assinatura desenhada à mão.
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuthModal(
+                          'login',
+                          'Entre na sua conta para assinar o caderno de recados.',
+                        )
+                      }
+                      className="inline-flex min-h-[40px] cursor-pointer items-center border border-[var(--page-ink)] px-4 py-1.5 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-ink)] transition-colors hover:bg-[var(--page-hover-tint)]"
+                    >
+                      Entrar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openAuthModal(
+                          'register',
+                          'Crie uma conta rápida para deixar seu recado e assinatura.',
+                        )
+                      }
+                      className="inline-flex min-h-[40px] cursor-pointer items-center border border-[var(--page-ink)] bg-[var(--page-ink)] px-4 py-1.5 font-sans text-xs font-medium whitespace-nowrap text-[var(--page-bg)] transition-opacity hover:opacity-90"
+                    >
+                      Criar conta
+                    </button>
+                  </div>
+                </motion.div>
+              ) : (
               <motion.form
                 key="guestbook-composer"
                 onSubmit={(e) => void handleSubmit(e)}
@@ -220,16 +290,34 @@ export function RecadosPage() {
                   </label>
                 </div>
 
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-ink)]/12 pb-2 font-sans text-xs text-[var(--page-ink-soft)]">
+                  <span className="inline-flex items-center gap-2">
+                    <VisitorAvatar
+                      src={user.avatarUrl}
+                      name={user.displayName}
+                      username={user.username}
+                      size="xs"
+                      accentRing
+                    />
+                    <span>
+                      assinando como{' '}
+                      <strong className="font-medium text-[var(--page-ink)]">
+                        @{user.username}
+                      </strong>
+                    </span>
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1 text-xs text-[var(--page-ink-soft)]">
-                    <span>Seu nome ou apelido *</span>
+                    <span>Nome na assinatura *</span>
                     <input
                       type="text"
                       required
                       value={author}
                       onChange={(e) => setAuthor(e.target.value)}
                       maxLength={FIELD_LIMITS.guestbookAuthor}
-                      placeholder="Ex.: Clara, @luiz..."
+                      placeholder={user.displayName}
                       className="min-h-[40px] w-full border border-[var(--page-ink)]/35 bg-[var(--page-surface)] px-3 py-1.5 text-sm text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
                     />
                   </label>
@@ -316,6 +404,7 @@ export function RecadosPage() {
                   </div>
                 </div>
               </motion.form>
+              )
             )}
           </AnimatePresence>
 
@@ -394,10 +483,34 @@ export function RecadosPage() {
                             </div>
                           )}
 
-                          <footer className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 border-t border-[var(--page-ink)]/12 pt-2">
-                            <span className="font-sketch text-[15px] text-[var(--page-ink)]">
-                              {entry.author}
-                            </span>
+                          <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-[var(--page-ink)]/12 pt-2">
+                            {entry.username ? (
+                              <button
+                                type="button"
+                                onClick={() => openProfileCard(entry.username!)}
+                                title={`Ver perfil de @${entry.username}`}
+                                className="group inline-flex min-w-0 cursor-pointer items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                              >
+                                <VisitorAvatar
+                                  src={entry.avatarUrl}
+                                  name={entry.author}
+                                  username={entry.username}
+                                  size="xs"
+                                />
+                                <span className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                                  <span className="font-sketch text-[15px] text-[var(--page-ink)] group-hover:text-[var(--page-accent)] group-hover:underline">
+                                    {entry.author}
+                                  </span>
+                                  <span className="font-sans text-[11px] text-[var(--page-ink-soft)]">
+                                    @{entry.username}
+                                  </span>
+                                </span>
+                              </button>
+                            ) : (
+                              <span className="font-sketch text-[15px] text-[var(--page-ink)]">
+                                {entry.author}
+                              </span>
+                            )}
                             {metaParts.length > 0 && (
                               <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
                                 {metaParts.join(' · ')}

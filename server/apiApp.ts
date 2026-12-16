@@ -42,6 +42,7 @@ import {
   clampSortOrder,
   clampString,
   generateId,
+  isValidCommentTargetType,
   isValidId,
   safeJsonParseArray,
   sanitizeDiscographyList,
@@ -51,17 +52,37 @@ import {
   sanitizeSignatureStrokes,
   sanitizeVariant,
   SERVER_LIMITS,
+  validateCommentBody,
   validateGuestbookSubmission,
   validateImageUrl,
   validateListenBrainzUsername,
   validateMediaUploadPayload,
   validateOptionalHttpsUrl,
+  validateVisitorAvatarPayload,
+  type CommentTargetType,
   type SanitizedDiscItem,
   type SanitizedLink,
   type SanitizedMediaPhoto,
   type SanitizedPreviewTrack,
   type SignatureStroke,
 } from './validators.ts';
+import {
+  checkVisitorAuthRateLimit,
+  checkVisitorAvatarRateLimit,
+  checkVisitorCommentRateLimit,
+  clearVisitorSessionCookie,
+  getPublicVisitorProfileByUsername,
+  loginVisitorAccount,
+  registerVisitorAccount,
+  removeVisitorAvatar,
+  resolveVisitorSession,
+  revokeVisitorSessionFromRequest,
+  setVisitorSessionCookie,
+  updateVisitorAvatar,
+  updateVisitorProfile,
+  verifyMutationOrigin,
+  type VisitorUserProfile,
+} from './userAuth.ts';
 
 const GUESTBOOK_RATE_WINDOW_MS = 15 * 60 * 1000;
 const GUESTBOOK_MAX_PER_WINDOW = 5;
@@ -173,6 +194,20 @@ async function checkGuestbookRateLimit(req: Request): Promise<{
   }
 }
 
+function serializeVisitorUser(user: VisitorUserProfile) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    bio: user.bio,
+    location: user.location,
+    pronouns: user.pronouns,
+    avatarUrl: user.avatarUrl,
+    socialLinks: user.socialLinks,
+    createdAt: user.createdAt,
+  };
+}
+
 function mapGuestbookRow(row: Record<string, unknown>) {
   const rawStrokes = safeJsonParseArray<unknown>(row.signature_strokes_json);
   const signatureStrokes: SignatureStroke[] =
@@ -186,6 +221,33 @@ function mapGuestbookRow(row: Record<string, unknown>) {
     variant: sanitizeVariant(row.variant),
     published: toBool(row.published),
     createdAt: Number(row.created_at ?? 0),
+    userId: String(row.user_id ?? ''),
+    username: String(row.username ?? ''),
+    avatarUrl: String(row.user_avatar_url ?? ''),
+  };
+}
+
+function mapCommentRow(
+  row: Record<string, unknown>,
+  viewerUserId?: string | null,
+) {
+  const userId = String(row.user_id ?? '');
+  const username = String(row.username ?? '');
+  return {
+    id: String(row.id),
+    targetType: (row.target_type === 'recommendation'
+      ? 'recommendation'
+      : 'artwork') as CommentTargetType,
+    targetId: String(row.target_id ?? ''),
+    userId,
+    username,
+    displayName: String(row.user_display_name || row.display_name || username),
+    avatarUrl: String(row.user_avatar_url ?? ''),
+    body: String(row.body ?? ''),
+    published: toBool(row.published),
+    createdAt: Number(row.created_at ?? 0),
+    updatedAt: Number(row.updated_at ?? 0),
+    isOwner: Boolean(viewerUserId && userId && viewerUserId === userId),
   };
 }
 
@@ -533,26 +595,53 @@ export function createApiRouter(): Router {
   router.get('/bootstrap', async (req, res) => {
     try {
       const db = await getDb();
-      const [artworkRows, photoRows, recRows, listeningRow, aboutRow] =
-        await Promise.all([
-          db.query(
-            'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.query(
-            'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.query(
-            'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-          ),
-          db.queryOne<{ listenbrainz_username: string }>(
-            'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
-            ['listening'],
-          ),
-          db.queryOne(
-            'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
-            ['main'],
-          ),
-        ]);
+      const [
+        artworkRows,
+        photoRows,
+        recRows,
+        listeningRow,
+        aboutRow,
+        commentCountRows,
+      ] = await Promise.all([
+        db.query(
+          'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.query(
+          'SELECT * FROM recommendations WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        db.queryOne<{ listenbrainz_username: string }>(
+          'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
+          ['listening'],
+        ),
+        db.queryOne(
+          'SELECT * FROM fr0ggy_artist_profile WHERE id = $1',
+          ['main'],
+        ),
+        db.query<{ target_type: string; target_id: string; cnt: number }>(
+          `SELECT target_type, target_id, COUNT(*) AS cnt
+           FROM item_comments
+           WHERE published = 1
+           GROUP BY target_type, target_id`,
+        ),
+      ]);
+
+      const commentCounts: {
+        artwork: Record<string, number>;
+        recommendation: Record<string, number>;
+      } = { artwork: {}, recommendation: {} };
+
+      for (const row of commentCountRows) {
+        const count = Number(row.cnt ?? 0);
+        if (!Number.isFinite(count) || count <= 0) continue;
+        if (row.target_type === 'artwork') {
+          commentCounts.artwork[String(row.target_id)] = count;
+        } else if (row.target_type === 'recommendation') {
+          commentCounts.recommendation[String(row.target_id)] = count;
+        }
+      }
 
       setPublicListCache(req, res);
       res.json({
@@ -563,6 +652,7 @@ export function createApiRouter(): Router {
           listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
         },
         about: mapArtistProfileRow(aboutRow),
+        commentCounts,
       });
     } catch (error) {
       sendServerError(
@@ -2250,13 +2340,588 @@ export function createApiRouter(): Router {
   );
 
   // ===========================================================================
-  // Caderno de recados e assinaturas de visitantes (público + moderação admin)
+  // Contas de visitantes (isoladas da conta admin — cookie HttpOnly no SQL)
+  // ===========================================================================
+  router.get('/user/me', async (req, res) => {
+    try {
+      const session = await resolveVisitorSession(req);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        authenticated: Boolean(session),
+        user: session ? serializeVisitorUser(session.user) : null,
+      });
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ authenticated: false, user: null });
+    }
+  });
+
+  router.post('/user/register', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const rate = await checkVisitorAuthRateLimit(req);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await registerVisitorAccount({
+        username: body.username,
+        displayName: body.displayName,
+        password: body.password,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+
+      setVisitorSessionCookie(req, res, result.token);
+      res.status(201).json({
+        user: serializeVisitorUser(result.user),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/user/register',
+        'Não foi possível criar sua conta agora.',
+        error,
+      );
+    }
+  });
+
+  router.post('/user/login', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const rate = await checkVisitorAuthRateLimit(req);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Muitas tentativas seguidas. Aguarde alguns minutos e tente novamente.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await loginVisitorAccount({
+        username: body.username,
+        password: body.password,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+
+      setVisitorSessionCookie(req, res, result.token);
+      res.json({
+        user: serializeVisitorUser(result.user),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/user/login',
+        'Não foi possível entrar agora.',
+        error,
+      );
+    }
+  });
+
+  router.post('/user/logout', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      await revokeVisitorSessionFromRequest(req);
+      clearVisitorSessionCookie(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      clearVisitorSessionCookie(req, res);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    }
+  });
+
+  router.patch('/user/profile', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({ error: 'Entre na sua conta para editar o perfil.' });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const result = await updateVisitorProfile(
+        session.user.id,
+        session.user.username,
+        {
+          displayName: body.displayName,
+          bio: body.bio,
+          location: body.location,
+          pronouns: body.pronouns,
+          socialLinks: body.socialLinks,
+          currentPassword: body.currentPassword,
+          newPassword: body.newPassword,
+        },
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+
+      res.json({
+        user: serializeVisitorUser(result.user),
+        passwordChanged: result.passwordChanged,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/user/profile',
+        'Não foi possível atualizar seu perfil agora.',
+        error,
+      );
+    }
+  });
+
+  router.post('/user/avatar', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({ error: 'Entre na sua conta para enviar uma foto.' });
+        return;
+      }
+      const rate = await checkVisitorAvatarRateLimit(req, session.user.id);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Muitas trocas de foto em pouco tempo. Aguarde alguns minutos.',
+        });
+        return;
+      }
+
+      const parsed = validateVisitorAvatarPayload(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({ error: parsed.error });
+        return;
+      }
+
+      const result = await updateVisitorAvatar(session.user.id, {
+        dataUrl: parsed.dataUrl,
+        mimeType: parsed.mimeType,
+        width: parsed.width,
+        height: parsed.height,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({
+        user: serializeVisitorUser(result.user),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/user/avatar',
+        'Não foi possível salvar sua foto de perfil agora.',
+        error,
+      );
+    }
+  });
+
+  router.delete('/user/avatar', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({ error: 'Entre na sua conta para remover a foto.' });
+        return;
+      }
+
+      const result = await removeVisitorAvatar(session.user.id);
+      res.setHeader('Cache-Control', 'no-store');
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({
+        user: serializeVisitorUser(result.user),
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/user/avatar/delete',
+        'Não foi possível remover sua foto de perfil agora.',
+        error,
+      );
+    }
+  });
+
+  router.get('/users/:username', async (req, res) => {
+    try {
+      const profile = await getPublicVisitorProfileByUsername(
+        String(req.params.username ?? ''),
+      );
+      if (!profile) {
+        res.status(404).json({ error: 'Perfil não encontrado.' });
+        return;
+      }
+      res.setHeader(
+        'Cache-Control',
+        'public, max-age=15, stale-while-revalidate=60',
+      );
+      res.json({ profile });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar perfil do visitante.' });
+    }
+  });
+
+  // ===========================================================================
+  // Comentários em artes e recomendações (publicação imediata + moderação)
+  // ===========================================================================
+  router.get('/comments', async (req, res) => {
+    try {
+      const targetType = req.query.targetType;
+      const targetId = req.query.targetId;
+      if (!isValidCommentTargetType(targetType) || !isValidId(targetId)) {
+        res.status(400).json({ error: 'Alvo de comentários inválido.' });
+        return;
+      }
+
+      const [db, session] = await Promise.all([
+        getDb(),
+        resolveVisitorSession(req),
+      ]);
+      const rows = await db.query(
+        `SELECT
+           c.*,
+           u.avatar_url AS user_avatar_url,
+           u.display_name AS user_display_name
+         FROM item_comments c
+         LEFT JOIN site_users u ON u.id = c.user_id
+         WHERE c.target_type = $1 AND c.target_id = $2 AND c.published = 1
+         ORDER BY c.created_at DESC
+         LIMIT 100`,
+        [targetType, targetId],
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        items: rows.map((row) => mapCommentRow(row, session?.user.id)),
+      });
+    } catch {
+      res.status(500).json({ error: 'Erro ao carregar comentários.' });
+    }
+  });
+
+  router.post('/comments', async (req, res) => {
+    try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({
+          error: 'Entre ou crie uma conta para comentar.',
+          authRequired: true,
+        });
+        return;
+      }
+
+      const rate = await checkVisitorCommentRateLimit(req, session.user.id);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error:
+            'Você enviou muitos comentários seguidos. Aguarde alguns minutos.',
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (!isValidCommentTargetType(body.targetType) || !isValidId(body.targetId)) {
+        res.status(400).json({ error: 'Item comentado inválido.' });
+        return;
+      }
+      const textCheck = validateCommentBody(body.body);
+      if (!textCheck.ok) {
+        res.status(400).json({ error: textCheck.error });
+        return;
+      }
+
+      const db = await getDb();
+      const targetExists =
+        body.targetType === 'artwork'
+          ? await db.queryOne<{ id: string }>(
+              'SELECT id FROM artworks WHERE id = $1 AND published = 1',
+              [body.targetId],
+            )
+          : await db.queryOne<{ id: string }>(
+              'SELECT id FROM recommendations WHERE id = $1 AND published = 1',
+              [body.targetId],
+            );
+
+      if (!targetExists) {
+        res.status(404).json({ error: 'O item selecionado não foi encontrado.' });
+        return;
+      }
+
+      const id = generateId('cmt');
+      const now = Date.now();
+      await db.execute(
+        `INSERT INTO item_comments
+          (id, target_type, target_id, user_id, username, display_name, body, published, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [
+          id,
+          body.targetType,
+          body.targetId,
+          session.user.id,
+          session.user.username,
+          session.user.displayName,
+          textCheck.body,
+          1,
+          now,
+          now,
+        ],
+      );
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        comment: {
+          id,
+          targetType: body.targetType,
+          targetId: body.targetId,
+          userId: session.user.id,
+          username: session.user.username,
+          displayName: session.user.displayName,
+          avatarUrl: session.user.avatarUrl,
+          body: textCheck.body,
+          published: true,
+          createdAt: now,
+          updatedAt: now,
+          isOwner: true,
+        },
+      });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Não foi possível publicar seu comentário agora.' });
+    }
+  });
+
+  router.delete('/comments/:id', async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+
+      const adminToken = extractBearerToken(req);
+      const adminSession = adminToken
+        ? await verifySessionToken(adminToken)
+        : null;
+
+      let visitorSession = null;
+      if (!adminSession) {
+        if (!verifyMutationOrigin(req)) {
+          res.status(403).json({ error: 'Origem da requisição não permitida.' });
+          return;
+        }
+        visitorSession = await resolveVisitorSession(req);
+        if (!visitorSession) {
+          res.status(401).json({ error: 'Faça login para remover seu comentário.' });
+          return;
+        }
+      }
+
+      const db = await getDb();
+      const existing = await db.queryOne<{ id: string; user_id: string }>(
+        'SELECT id, user_id FROM item_comments WHERE id = $1',
+        [id],
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Comentário não encontrado.' });
+        return;
+      }
+
+      if (!adminSession && existing.user_id !== visitorSession?.user.id) {
+        res.status(403).json({ error: 'Você só pode apagar os seus próprios comentários.' });
+        return;
+      }
+
+      await db.execute('DELETE FROM item_comments WHERE id = $1', [id]);
+      if (adminSession) {
+        await recordSecurityEvent(
+          'item_deleted',
+          summarizeDeviceFromRequest(req),
+          `Comentário removido (${id})`,
+        );
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao remover comentário.' });
+    }
+  });
+
+  router.get('/admin/comments', requireAdminAuth, async (_req, res) => {
+    try {
+      const db = await getDb();
+      const [commentRows, artworkRows, recRows] = await Promise.all([
+        db.query(
+          'SELECT * FROM item_comments ORDER BY created_at DESC LIMIT 300',
+        ),
+        db.query<{ id: string; title: string; alt: string }>(
+          'SELECT id, title, alt FROM artworks',
+        ),
+        db.query<{ id: string; artist: string; album: string; category: string }>(
+          'SELECT id, artist, album, category FROM recommendations',
+        ),
+      ]);
+
+      const artworkLabelMap = new Map<string, string>();
+      for (const row of artworkRows) {
+        const label = String(row.title || row.alt || 'Arte sem título');
+        artworkLabelMap.set(String(row.id), label);
+      }
+      const recLabelMap = new Map<string, string>();
+      for (const row of recRows) {
+        const label =
+          row.category === 'album' && row.album
+            ? `${row.album} — ${row.artist}`
+            : String(row.artist || row.album || 'Recomendação');
+        recLabelMap.set(String(row.id), label);
+      }
+
+      const items = commentRows.map((row) => {
+        const mapped = mapCommentRow(row);
+        const targetLabel =
+          mapped.targetType === 'artwork'
+            ? artworkLabelMap.get(mapped.targetId) ?? 'Arte removida'
+            : recLabelMap.get(mapped.targetId) ?? 'Recomendação removida';
+        return {
+          ...mapped,
+          targetLabel,
+        };
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ items });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Erro ao carregar comentários no Estúdio.' });
+    }
+  });
+
+  router.patch('/admin/comments/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      if (typeof body.published !== 'boolean') {
+        res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
+        return;
+      }
+      const db = await getDb();
+      const result = await db.execute(
+        'UPDATE item_comments SET published = $1, updated_at = $2 WHERE id = $3',
+        [body.published ? 1 : 0, Date.now(), id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Comentário não encontrado.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res
+        .status(500)
+        .json({ error: 'Erro ao atualizar visibilidade do comentário.' });
+    }
+  });
+
+  router.delete('/admin/comments/:id', requireAdminAuth, async (req, res) => {
+    try {
+      const id = req.params.id;
+      if (!isValidId(id)) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const db = await getDb();
+      const result = await db.execute(
+        'DELETE FROM item_comments WHERE id = $1',
+        [id],
+      );
+      if (result.changes === 0) {
+        res.status(404).json({ error: 'Comentário não encontrado.' });
+        return;
+      }
+      await recordSecurityEvent(
+        'item_deleted',
+        summarizeDeviceFromRequest(req),
+        `Comentário removido (${id})`,
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Erro ao excluir comentário.' });
+    }
+  });
+
+  // ===========================================================================
+  // Caderno de recados e assinaturas de visitantes (leitura pública + envio com conta)
   // ===========================================================================
   router.get('/guestbook', async (_req, res) => {
     try {
       const db = await getDb();
       const rows = await db.query(
-        'SELECT * FROM guestbook_entries WHERE published = 1 ORDER BY created_at DESC LIMIT 100',
+        `SELECT
+           g.*,
+           u.avatar_url AS user_avatar_url
+         FROM guestbook_entries g
+         LEFT JOIN site_users u ON u.id = g.user_id
+         WHERE g.published = 1
+         ORDER BY g.created_at DESC
+         LIMIT 100`,
       );
       res.setHeader('Cache-Control', 'no-store');
       res.json({ items: rows.map(mapGuestbookRow) });
@@ -2267,10 +2932,23 @@ export function createApiRouter(): Router {
 
   router.post('/guestbook', async (req, res) => {
     try {
+      if (!verifyMutationOrigin(req)) {
+        res.status(403).json({ error: 'Origem da requisição não permitida.' });
+        return;
+      }
       const body = (req.body ?? {}) as Record<string, unknown>;
       // Campo oculto antispam (honeypot): bots que preenchem são ignorados silenciosamente
       if (typeof body.website === 'string' && body.website.trim().length > 0) {
         res.status(201).json({ ok: true, ignored: true });
+        return;
+      }
+
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({
+          error: 'Entre ou crie uma conta para assinar o caderno de recados.',
+          authRequired: true,
+        });
         return;
       }
 
@@ -2284,7 +2962,13 @@ export function createApiRouter(): Router {
         return;
       }
 
-      const parsed = validateGuestbookSubmission(body);
+      const parsed = validateGuestbookSubmission({
+        ...body,
+        author:
+          typeof body.author === 'string' && body.author.trim()
+            ? body.author
+            : session.user.displayName,
+      });
       if (!parsed.ok) {
         res.status(400).json({ error: parsed.error });
         return;
@@ -2296,8 +2980,8 @@ export function createApiRouter(): Router {
       const d = parsed.data;
       await db.execute(
         `INSERT INTO guestbook_entries
-          (id, author, location, message, signature_strokes_json, variant, published, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          (id, author, location, message, signature_strokes_json, variant, published, created_at, user_id, username)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           id,
           d.author,
@@ -2307,6 +2991,8 @@ export function createApiRouter(): Router {
           d.variant,
           0,
           now,
+          session.user.id,
+          session.user.username,
         ],
       );
 
@@ -2323,6 +3009,8 @@ export function createApiRouter(): Router {
           variant: d.variant,
           published: false,
           createdAt: now,
+          userId: session.user.id,
+          username: session.user.username,
         },
       });
     } catch {
@@ -2412,6 +3100,7 @@ export function createApiRouter(): Router {
         photoRows,
         recRows,
         guestbookRows,
+        commentRows,
         listeningRow,
         aboutRow,
       ] = await Promise.all([
@@ -2427,6 +3116,9 @@ export function createApiRouter(): Router {
         db.query(
           'SELECT * FROM guestbook_entries ORDER BY created_at DESC',
         ),
+        db.query(
+          'SELECT * FROM item_comments ORDER BY created_at DESC',
+        ),
         db.queryOne<{ listenbrainz_username: string }>(
           'SELECT listenbrainz_username FROM fr0ggy_site_settings WHERE id = $1',
           ['listening'],
@@ -2441,27 +3133,30 @@ export function createApiRouter(): Router {
       const photos = photoRows.map(mapPhotoRow);
       const recommendations = recRows.map(mapRecommendationRow);
       const guestbook = guestbookRows.map(mapGuestbookRow);
+      const comments = commentRows.map((row) => mapCommentRow(row));
 
       await recordSecurityEvent(
         'backup_exported',
         summarizeDeviceFromRequest(req),
-        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec., ${guestbook.length} recados)`,
+        `Backup JSON (${artworks.length} artes, ${photos.length} fotos, ${recommendations.length} rec., ${guestbook.length} recados, ${comments.length} comentários)`,
       );
 
       res.setHeader('Cache-Control', 'no-store');
       res.json({
-        schemaVersion: 2,
+        schemaVersion: 3,
         exportedAt: new Date().toISOString(),
         counts: {
           artworks: artworks.length,
           photos: photos.length,
           recommendations: recommendations.length,
           guestbook: guestbook.length,
+          comments: comments.length,
         },
         artworks,
         photos,
         recommendations,
         guestbook,
+        comments,
         settings: {
           listening: {
             listenbrainzUsername: listeningRow?.listenbrainz_username ?? '',
@@ -2490,6 +3185,7 @@ export function createApiRouter(): Router {
 export function createStandaloneApiApp(): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   const router = createApiRouter();
   app.use('/api', router);
   app.use('/', router);

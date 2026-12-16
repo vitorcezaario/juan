@@ -16,11 +16,15 @@ import {
   matchesArtworkQuery,
   type MuralIndexItem,
 } from '../components/MuralIndexModal';
+import { ItemCommentsSection } from '../components/ItemCommentsSection';
 import {
+  getCachedCommentCounts,
   getCachedPublishedArtworks,
   hasCachedPublishedArtworks,
+  subscribeCommentCounts,
   subscribePublishedArtworks,
   type ArtworkRecord,
+  type CommentCountsMap,
 } from '../lib/portfolioData';
 
 export interface MuralSlot {
@@ -153,8 +157,12 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [direction, setDirection] = useState(1);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const [isCommentsOpen, setIsCommentsOpen] = useState(false);
   const [isIndexOpen, setIsIndexOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [commentCounts, setCommentCounts] = useState<CommentCountsMap>(
+    getCachedCommentCounts,
+  );
   const touchStartXRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const muralTopRef = useRef<HTMLDivElement | null>(null);
@@ -170,6 +178,10 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
         setHasLoaded(true);
       },
     );
+  }, []);
+
+  useEffect(() => {
+    return subscribeCommentCounts(setCommentCounts);
   }, []);
 
   useEffect(() => {
@@ -319,8 +331,23 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       }
       return;
     }
+    setIsCommentsOpen(false);
     setIsSearchOpen(true);
   };
+
+  const handleToggleComments = () => {
+    setIsCommentsOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setIsSearchOpen(false);
+      }
+      return next;
+    });
+  };
+
+  const activeCommentCount = hasPublishedArtworks
+    ? commentCounts.artwork[activeSlot.id] ?? 0
+    : 0;
 
   useEffect(() => {
     if (!hasMultiple) return;
@@ -560,74 +587,109 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
         )}
       </AnimatePresence>
 
-      {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) + busca e índice */}
-      {hasMultiple && (
+      {/* Controles inferiores: bolinhas em janela deslizante (+ setas no mobile) + índice, busca e comentários */}
+      {(hasMultiple || hasPublishedArtworks) && (
         <div className="flex w-full flex-col items-center gap-2">
-          <div className="flex items-center justify-center gap-2 sm:gap-4">
-            <button
-              type="button"
-              onClick={goPrev}
-              aria-label="Arte anterior"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-            >
-              <SketchArrow direction="left" />
-            </button>
-
-            <SketchPaginationDots
-              total={total}
-              activeIndex={safeIndex}
-              onSelect={(idx) => goTo(idx)}
-              ariaLabel="Selecionar quadro do mural"
-              itemLabel="arte"
-              maxVisible={7}
-            />
-
-            <button
-              type="button"
-              onClick={goNext}
-              aria-label="Próxima arte"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
-            >
-              <SketchArrow direction="right" />
-            </button>
-          </div>
-
-          {/* Barra discreta de índice visual + lupa de busca rápida */}
-          {hasPublishedArtworks && (
-            <div className="flex items-center justify-center gap-2.5 text-[var(--page-ink-soft)]">
+          {hasMultiple && (
+            <div className="flex items-center justify-center gap-2 sm:gap-4">
               <button
                 type="button"
-                onClick={() => setIsIndexOpen(true)}
-                aria-label={`Abrir índice visual de todas as ${total} artes`}
-                title="Ver todas as artes (índice)"
-                className="font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[13px] tracking-[0.06em] tabular-nums opacity-80 transition-colors hover:text-[var(--page-ink)] hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                onClick={goPrev}
+                aria-label="Arte anterior"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
               >
-                <SketchGridIndexIcon className="sketch-boil-target h-3.5 w-3.5" />
-                <span aria-live="polite">
-                  {String(safeIndex + 1).padStart(2, '0')} /{' '}
-                  {String(total).padStart(2, '0')}
-                </span>
+                <SketchArrow direction="left" />
               </button>
 
-              <span aria-hidden="true" className="text-xs opacity-35">
-                ·
-              </span>
+              <SketchPaginationDots
+                total={total}
+                activeIndex={safeIndex}
+                onSelect={(idx) => goTo(idx)}
+                ariaLabel="Selecionar quadro do mural"
+                itemLabel="arte"
+                maxVisible={7}
+              />
 
               <button
                 type="button"
-                onClick={handleToggleSearch}
-                aria-expanded={isSearchOpen}
-                aria-controls="mural-search-drawer"
-                aria-label={isSearchOpen ? 'Fechar busca de artes' : 'Buscar arte específica'}
-                title={isSearchOpen ? 'Fechar busca' : 'Buscar arte (atalho: /)'}
+                onClick={goNext}
+                aria-label="Próxima arte"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--page-ink)] transition-colors duration-150 hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:hidden"
+              >
+                <SketchArrow direction="right" />
+              </button>
+            </div>
+          )}
+
+          {/* Barra discreta de índice visual + lupa de busca rápida + comentários */}
+          {hasPublishedArtworks && (
+            <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-[var(--page-ink-soft)]">
+              {hasMultiple && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setIsIndexOpen(true)}
+                    aria-label={`Abrir índice visual de todas as ${total} artes`}
+                    title="Ver todas as artes (índice)"
+                    className="font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[13px] tracking-[0.06em] tabular-nums opacity-80 transition-colors hover:text-[var(--page-ink)] hover:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                  >
+                    <SketchGridIndexIcon className="sketch-boil-target h-3.5 w-3.5" />
+                    <span aria-live="polite">
+                      {String(safeIndex + 1).padStart(2, '0')} /{' '}
+                      {String(total).padStart(2, '0')}
+                    </span>
+                  </button>
+
+                  <span aria-hidden="true" className="text-xs opacity-35">
+                    ·
+                  </span>
+
+                  <button
+                    type="button"
+                    onClick={handleToggleSearch}
+                    aria-expanded={isSearchOpen}
+                    aria-controls="mural-search-drawer"
+                    aria-label={isSearchOpen ? 'Fechar busca de artes' : 'Buscar arte específica'}
+                    title={isSearchOpen ? 'Fechar busca' : 'Buscar arte (atalho: /)'}
+                    className={`font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                      isSearchOpen || trimmedQuery
+                        ? 'text-[var(--page-accent)] opacity-100'
+                        : 'opacity-80 hover:text-[var(--page-ink)] hover:opacity-100'
+                    }`}
+                  >
+                    <SketchSearchIcon className="sketch-boil-target h-3.5 w-3.5" />
+                    <span>buscar</span>
+                  </button>
+
+                  <span aria-hidden="true" className="text-xs opacity-35">
+                    ·
+                  </span>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={handleToggleComments}
+                aria-expanded={isCommentsOpen}
+                aria-controls="mural-comments-drawer"
+                aria-label={
+                  isCommentsOpen
+                    ? 'Fechar comentários desta arte'
+                    : `Ver comentários desta arte (${activeCommentCount})`
+                }
                 className={`font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
-                  isSearchOpen || trimmedQuery
+                  isCommentsOpen
                     ? 'text-[var(--page-accent)] opacity-100'
                     : 'opacity-80 hover:text-[var(--page-ink)] hover:opacity-100'
                 }`}
               >
-                <SketchSearchIcon className="sketch-boil-target h-3.5 w-3.5" />
-                <span>buscar</span>
+                <SketchCommentIcon className="sketch-boil-target h-3.5 w-3.5" />
+                <span>comentários</span>
+                {activeCommentCount > 0 && (
+                  <span className="font-sans text-[11px] tabular-nums opacity-75">
+                    · {activeCommentCount}
+                  </span>
+                )}
               </button>
             </div>
           )}
@@ -870,6 +932,49 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
               </motion.div>
             )}
           </AnimatePresence>
+
+          {/* Folha expansível de comentários para a arte selecionada */}
+          <AnimatePresence initial={false}>
+            {isCommentsOpen && hasPublishedArtworks && (
+              <motion.div
+                id="mural-comments-drawer"
+                initial={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, height: 0, y: -4 }
+                }
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={
+                  reduceMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, height: 0, y: -4 }
+                }
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                className="w-full max-w-[620px] overflow-hidden px-1 pt-1.5"
+              >
+                <div className="pr-1.5 pb-1.5">
+                  <SketchBox
+                    variant={activeSlot.variant}
+                    crosshatchShadow={false}
+                    className="w-full"
+                    contentClassName="px-4 py-4 sm:px-6 sm:py-5"
+                  >
+                    <ItemCommentsSection
+                      targetType="artwork"
+                      targetId={activeSlot.id}
+                      heading={
+                        activeSlot.title
+                          ? `comentários · ${activeSlot.title}`
+                          : `comentários · arte #${String(safeIndex + 1).padStart(2, '0')}`
+                      }
+                      emptyMessage="nenhum comentário nesta arte ainda."
+                      compact
+                    />
+                  </SketchBox>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 
@@ -938,6 +1043,25 @@ function SketchGridIndexIcon({ className }: { className?: string }) {
         d="M 2.6 3.0 L 8.5 2.7 L 8.3 8.5 L 2.8 8.6 Z M 11.4 2.8 L 17.3 3.1 L 17.1 8.6 L 11.5 8.4 Z M 2.7 11.5 L 8.4 11.3 L 8.6 17.2 L 2.9 17.0 Z M 11.5 11.4 L 17.2 11.6 L 17.0 17.3 L 11.3 17.1 Z"
         stroke="currentColor"
         strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SketchCommentIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 22 22"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M 3.2 4.8 C 7.6 3.9, 14.5 4.0, 18.8 4.9 C 19.3 8.5, 19.2 12.1, 18.6 15.1 C 15.1 15.6, 11.4 15.6, 8.6 15.4 L 4.6 18.8 L 5.1 15.1 C 3.8 14.9, 3.1 14.5, 2.9 13.6 C 2.7 10.6, 2.8 7.6, 3.2 4.8 Z"
+        stroke="currentColor"
+        strokeWidth="1.75"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

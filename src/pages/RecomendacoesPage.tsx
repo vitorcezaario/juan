@@ -12,9 +12,12 @@ import {
 } from '../components/BandDossierModal';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
+  getCachedCommentCounts,
   getCachedPublishedRecommendations,
   hasCachedPublishedRecommendations,
+  subscribeCommentCounts,
   subscribePublishedRecommendations,
+  type CommentCountsMap,
   type RecommendationCategory,
   type RecommendationRecord,
 } from '../lib/portfolioData';
@@ -94,9 +97,16 @@ export function RecomendacoesPage() {
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
+  const [commentCounts, setCommentCounts] = useState<CommentCountsMap>(
+    getCachedCommentCounts,
+  );
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const stageTopRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return subscribeCommentCounts(setCommentCounts);
+  }, []);
 
   useEffect(() => {
     return subscribePublishedRecommendations(
@@ -675,6 +685,13 @@ export function RecomendacoesPage() {
 
                       if (hasPreview && !isThisCardPlaying && !isThisCardLoading) {
                         metaParts.push('prévia 30s');
+                      }
+                      const recCommentCount =
+                        commentCounts.recommendation[item.id] ?? 0;
+                      if (recCommentCount > 0) {
+                        metaParts.push(
+                          `${recCommentCount} ${recCommentCount === 1 ? 'coment.' : 'coments.'}`,
+                        );
                       }
 
                       const openCardDossier = () => {

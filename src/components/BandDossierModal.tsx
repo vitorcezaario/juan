@@ -17,6 +17,7 @@ import {
 import { DrawnVinylDisc } from './DrawnVinylDisc';
 import { GalleryArtworkImage } from './GalleryArtworkImage';
 import { ArtistPreviewPlayer } from './ArtistPreviewPlayer';
+import { ItemCommentsSection } from './ItemCommentsSection';
 import type {
   RecommendationCategory,
   RecommendationRecord,
@@ -501,6 +502,17 @@ export function BandDossierModal({ band, onClose }: BandDossierModalProps) {
                   </div>
                 </div>
               )}
+
+              {/* 4. Comentários dos visitantes */}
+              <div className="flex flex-col gap-3">
+                <SketchDivider orientation="horizontal" variant="c" dashed />
+                <ItemCommentsSection
+                  targetType="recommendation"
+                  targetId={band.id}
+                  heading="comentários"
+                  emptyMessage="nenhum comentário sobre esta recomendação ainda."
+                />
+              </div>
             </div>
           </div>
         </SketchBox>

@@ -7,8 +7,10 @@ import { NotebookFrame } from './components/NotebookFrame';
 import { SiteFooter } from './components/SiteFooter';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
+import { VisitorAccountMenu } from './components/VisitorAccountMenu';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
+import { VisitorAuthProvider } from './contexts/VisitorAuthContext';
 import {
   EffectsPreferenceProvider,
   useEffectsPreference,
@@ -143,7 +145,9 @@ export default function App() {
     <ErrorBoundary>
       <EffectsPreferenceProvider>
         <AdminAuthProvider>
-          <AppShell />
+          <VisitorAuthProvider>
+            <AppShell />
+          </VisitorAuthProvider>
         </AdminAuthProvider>
       </EffectsPreferenceProvider>
     </ErrorBoundary>
@@ -304,9 +308,12 @@ function AppShell() {
         />
       )}
 
-      {/* Menu discreto no canto superior direito para escolher a cor/tinta do site */}
+      {/* Acesso discreto à conta de visitante e seletor de cor/tinta no canto superior direito */}
       {!isLoading && (
-        <ThemeMenu theme={theme} onChange={setTheme} placement="floating" />
+        <div className="absolute top-2 right-3 z-30 flex items-center gap-1.5 sm:fixed sm:top-11 sm:right-10 sm:gap-2 md:top-12 md:right-11">
+          {!isStudioOpen && <VisitorAccountMenu />}
+          <ThemeMenu theme={theme} onChange={setTheme} placement="corner" />
+        </div>
       )}
 
       <div className="paper-sheet-grain relative flex min-h-dvh w-full flex-col items-center overflow-hidden bg-[var(--page-bg)] px-3.5 pt-2 pb-6 transition-colors duration-200 sm:px-14 sm:pt-11 sm:pb-10 md:px-16 md:pt-12 md:pb-11">

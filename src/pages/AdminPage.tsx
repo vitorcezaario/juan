@@ -36,6 +36,7 @@ import {
   createArtwork,
   createPhoto,
   createRecommendation,
+  deleteAdminComment,
   deleteArtwork,
   deleteGuestbookEntry,
   deletePhoto,
@@ -43,9 +44,11 @@ import {
   exportPortfolioBackupJson,
   extractImageDimensionsFromFile,
   FIELD_LIMITS,
+  subscribeAdminComments,
   subscribeAdminGuestbook,
   subscribeAllCollectionAdmin,
   swapItemsOrder,
+  toggleAdminCommentPublished,
   toggleGuestbookEntryPublished,
   togglePublished,
   toggleRecommendationFeatured,
@@ -55,6 +58,7 @@ import {
   uploadPortfolioImage,
   validateImageFile,
   validateOptionalHttpsUrl,
+  type AdminCommentRecord,
   type ArtworkRecord,
   type ExternalLinkItem,
   type GuestbookEntryRecord,
@@ -230,6 +234,14 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
   const [guestbookEntries, setGuestbookEntries] = useState<
     GuestbookEntryRecord[]
   >([]);
+  const [adminComments, setAdminComments] = useState<AdminCommentRecord[]>([]);
+  const [guestbookSubTab, setGuestbookSubTab] = useState<
+    'guestbook' | 'comments'
+  >('guestbook');
+  const [commentFilter, setCommentFilter] = useState<
+    'all' | 'artwork' | 'recommendation' | 'hidden'
+  >('all');
+  const [commentSearch, setCommentSearch] = useState('');
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -399,12 +411,17 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       setGuestbookEntries,
       () => setLoadError('Erro ao carregar recados do banco de dados.'),
     );
+    const unsubComments = subscribeAdminComments(
+      setAdminComments,
+      () => setLoadError('Erro ao carregar comentários do banco de dados.'),
+    );
 
     return () => {
       unsubArtworks();
       unsubPhotos();
       unsubRecs();
       unsubGuestbook();
+      unsubComments();
     };
   }, [authReady, isAdmin]);
 
@@ -1095,6 +1112,68 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     }
   };
 
+  const handleToggleCommentPublished = async (
+    comment: AdminCommentRecord,
+    published: boolean,
+  ) => {
+    setLoadError(null);
+    try {
+      await toggleAdminCommentPublished(comment.id, published, {
+        targetType: comment.targetType,
+        targetId: comment.targetId,
+      });
+      setStatusMessage(
+        published
+          ? 'Comentário exibido novamente no site.'
+          : 'Comentário ocultado do site.',
+      );
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao atualizar visibilidade do comentário.',
+      );
+    }
+  };
+
+  const handleDeleteAdminComment = async (comment: AdminCommentRecord) => {
+    setLoadError(null);
+    try {
+      await deleteAdminComment(comment.id, comment.published, {
+        targetType: comment.targetType,
+        targetId: comment.targetId,
+      });
+      setConfirmDeleteId(null);
+      setStatusMessage('Comentário excluído.');
+    } catch (error) {
+      setLoadError(
+        error instanceof Error ? error.message : 'Erro ao excluir comentário.',
+      );
+    }
+  };
+
+  const filteredAdminComments = useMemo(() => {
+    const q = commentSearch.trim().toLowerCase();
+    return adminComments.filter((item) => {
+      if (commentFilter === 'artwork' && item.targetType !== 'artwork') {
+        return false;
+      }
+      if (
+        commentFilter === 'recommendation' &&
+        item.targetType !== 'recommendation'
+      ) {
+        return false;
+      }
+      if (commentFilter === 'hidden' && item.published) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack =
+        `${item.username} ${item.displayName} ${item.body} ${item.targetLabel}`.toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [adminComments, commentFilter, commentSearch]);
+
   const previewUrl = filePreviewUrl || (editingId ? imageUrl : null);
   const activeSectionMeta =
     SECTION_TABS.find((tab) => tab.id === activeTab) ?? SECTION_TABS[0];
@@ -1654,27 +1733,64 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
             })}
           </div>
         ) : activeTab === 'guestbook' ? (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-[var(--page-ink-soft)]">
-            <span>
-              {guestbookEntries.length}{' '}
-              {guestbookEntries.length === 1
-                ? 'recado recebido'
-                : 'recados recebidos'}
-            </span>
-            {(() => {
-              const pendingCount = guestbookEntries.filter(
-                (entry) => !entry.published,
-              ).length;
-              if (pendingCount === 0) return null;
-              return (
-                <span className="font-medium text-[var(--page-accent)]">
-                  · {pendingCount}{' '}
-                  {pendingCount === 1
-                    ? 'aguardando aprovação'
-                    : 'aguardando aprovação'}
-                </span>
-              );
-            })()}
+          <div className="flex flex-wrap items-center gap-3">
+            <div
+              role="tablist"
+              aria-label="Moderação de recados e comentários"
+              className="flex flex-wrap items-center gap-2"
+            >
+              {(
+                [
+                  {
+                    id: 'guestbook',
+                    label: 'recados',
+                    count: guestbookEntries.length,
+                  },
+                  {
+                    id: 'comments',
+                    label: 'comentários',
+                    count: adminComments.length,
+                  },
+                ] as const
+              ).map((sub) => {
+                const selected = guestbookSubTab === sub.id;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => {
+                      setGuestbookSubTab(sub.id);
+                      setConfirmDeleteId(null);
+                    }}
+                    className={`font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border px-3.5 py-1 text-base whitespace-nowrap transition-colors ${
+                      selected
+                        ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
+                        : 'border-[var(--page-ink)]/30 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                    }`}
+                  >
+                    <span>{sub.label}</span>
+                    <span className="font-sans text-xs tabular-nums opacity-75">
+                      {sub.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {guestbookSubTab === 'guestbook' &&
+              (() => {
+                const pendingCount = guestbookEntries.filter(
+                  (entry) => !entry.published,
+                ).length;
+                if (pendingCount === 0) return null;
+                return (
+                  <span className="text-xs font-medium tabular-nums text-[var(--page-accent)]">
+                    · {pendingCount} aguardando aprovação
+                  </span>
+                );
+              })()}
           </div>
         ) : activeTab === 'about' ? (
           <span className="text-xs text-[var(--page-ink-soft)]">
@@ -1806,7 +1922,198 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
       {activeTab === 'about' ? (
         <AdminAboutEditor onSaved={(msg) => setStatusMessage(msg)} />
       ) : activeTab === 'guestbook' ? (
-        guestbookEntries.length === 0 ? (
+        guestbookSubTab === 'comments' ? (
+          <div className="flex flex-col gap-3">
+            {/* Filtro rápido e busca de comentários */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--page-ink)]/15 pb-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: 'Todos' },
+                    { id: 'artwork', label: 'Artes' },
+                    { id: 'recommendation', label: 'Recomendações' },
+                    { id: 'hidden', label: 'Ocultos' },
+                  ] as const
+                ).map((filterOpt) => (
+                  <button
+                    key={filterOpt.id}
+                    type="button"
+                    onClick={() => setCommentFilter(filterOpt.id)}
+                    className={`min-h-[34px] cursor-pointer border px-3 py-1 text-xs whitespace-nowrap transition-colors ${
+                      commentFilter === filterOpt.id
+                        ? 'border-[var(--page-ink)] bg-[var(--page-hover-tint)] font-medium text-[var(--page-ink)]'
+                        : 'border-[var(--page-ink)]/25 text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                    }`}
+                  >
+                    {filterOpt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative flex w-full items-center sm:w-64">
+                <Search
+                  className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[var(--page-ink-soft)]"
+                  aria-hidden="true"
+                />
+                <input
+                  type="text"
+                  value={commentSearch}
+                  onChange={(e) => setCommentSearch(e.target.value)}
+                  placeholder="Buscar @usuário, texto ou item..."
+                  aria-label="Buscar comentários"
+                  className="min-h-[36px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)] py-1 pr-7 pl-8 text-xs text-[var(--page-ink)] focus:border-[var(--page-ink)] focus:outline-none"
+                />
+                {commentSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setCommentSearch('')}
+                    aria-label="Limpar busca de comentários"
+                    className="absolute right-2 inline-flex h-5 w-5 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {filteredAdminComments.length === 0 ? (
+              <div className="pr-2 pb-2">
+                <SketchBox
+                  variant="c"
+                  crosshatchShadow={false}
+                  contentClassName="flex min-h-[200px] flex-col items-center justify-center gap-2 p-8 text-center"
+                >
+                  <p className="font-sketch text-xl text-[var(--page-ink)]">
+                    {adminComments.length === 0
+                      ? 'nenhum comentário ainda'
+                      : 'nenhum comentário nesse filtro'}
+                  </p>
+                  <p className="max-w-[360px] text-xs leading-relaxed text-[var(--page-ink-soft)]">
+                    {adminComments.length === 0
+                      ? 'Quando usuários comentarem nas artes ou recomendações, os comentários aparecerão aqui para moderação.'
+                      : 'Limpe a busca ou troque o filtro acima para ver outros comentários.'}
+                  </p>
+                </SketchBox>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {filteredAdminComments.map((comment) => {
+                  const isDeleting = confirmDeleteId === comment.id;
+                  const dateLabel = comment.createdAt
+                    ? new Intl.DateTimeFormat('pt-BR', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      }).format(new Date(comment.createdAt))
+                    : '';
+
+                  return (
+                    <div key={comment.id} className="pr-1.5 pb-1.5">
+                      <SketchBox
+                        variant={comment.targetType === 'artwork' ? 'a' : 'b'}
+                        crosshatchShadow={false}
+                        contentClassName="flex flex-wrap items-start justify-between gap-3.5 p-3.5 sm:flex-nowrap"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                            <p className="font-sketch text-base text-[var(--page-ink)]">
+                              {comment.displayName}
+                            </p>
+                            <span className="text-[11px] text-[var(--page-ink-soft)]">
+                              @{comment.username}
+                            </span>
+                            <span className="text-[11px] text-[var(--page-ink-soft)]">
+                              ·{' '}
+                              {comment.targetType === 'artwork'
+                                ? 'arte'
+                                : 'recomendação'}
+                              : {comment.targetLabel}
+                            </span>
+                            {dateLabel && (
+                              <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
+                                · {dateLabel}
+                              </span>
+                            )}
+                            {!comment.published && (
+                              <span className="text-[11px] font-medium text-[var(--page-accent)]">
+                                · oculto
+                              </span>
+                            )}
+                          </div>
+                          <p className="whitespace-pre-line break-words text-xs leading-relaxed text-[var(--page-ink)]">
+                            {comment.body}
+                          </p>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleToggleCommentPublished(
+                                comment,
+                                !comment.published,
+                              )
+                            }
+                            aria-label={
+                              comment.published
+                                ? 'Ocultar comentário do site'
+                                : 'Reexibir comentário no site'
+                            }
+                            title={
+                              comment.published
+                                ? 'Ocultar comentário'
+                                : 'Exibir novamente'
+                            }
+                            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]"
+                          >
+                            {comment.published ? (
+                              <Eye className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <EyeOff
+                                className="h-4 w-4 text-[var(--page-accent)]"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </button>
+
+                          {isDeleting ? (
+                            <div className="flex items-center gap-1 pl-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDeleteAdminComment(comment)
+                                }
+                                className="cursor-pointer bg-[var(--page-accent)] px-2.5 py-1 text-xs font-medium text-white"
+                              >
+                                confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="cursor-pointer px-2 py-1 text-xs text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                              >
+                                não
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(comment.id)}
+                              aria-label="Excluir comentário"
+                              className="inline-flex h-9 w-9 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-accent)]"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </SketchBox>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : guestbookEntries.length === 0 ? (
           <div className="pr-2 pb-2">
             <SketchBox
               variant="c"
@@ -1852,6 +2159,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                         <p className="font-sketch text-base text-[var(--page-ink)]">
                           {entry.author}
                         </p>
+                        {entry.username && (
+                          <span className="text-[11px] text-[var(--page-ink-soft)]">
+                            @{entry.username}
+                          </span>
+                        )}
                         {meta && (
                           <span className="text-[11px] tabular-nums text-[var(--page-ink-soft)]">
                             {meta}

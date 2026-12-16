@@ -12,6 +12,7 @@ const PORT = 3000;
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   const isProd = process.env.NODE_ENV === 'production';
   app.use((_req, res, next) => {

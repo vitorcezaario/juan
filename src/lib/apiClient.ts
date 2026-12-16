@@ -4,6 +4,7 @@ type CollectionTopic =
   | 'recommendations'
   | 'listening'
   | 'guestbook'
+  | 'comments'
   | 'about';
 
 let memoryAdminToken: string | null = null;
@@ -74,8 +75,18 @@ export async function apiFetch<T>(
   if (body !== undefined && !reqHeaders.has('Content-Type')) {
     reqHeaders.set('Content-Type', 'application/json');
   }
+  if (!reqHeaders.has('X-Requested-With')) {
+    reqHeaders.set('X-Requested-With', 'fr0ggy-client');
+  }
 
-  if (memoryAdminToken) {
+  const method = (rest.method ?? 'GET').toUpperCase();
+  const isVisitorEndpoint =
+    path.startsWith('/api/user/') ||
+    path.startsWith('/api/users/') ||
+    path.startsWith('/api/comments') ||
+    (path === '/api/guestbook' && method === 'POST');
+
+  if (memoryAdminToken && (!isVisitorEndpoint || requireAuth)) {
     reqHeaders.set('Authorization', `Bearer ${memoryAdminToken}`);
   } else if (requireAuth) {
     throw new ApiError('Faça login como administrador para continuar.', 401);
@@ -84,6 +95,7 @@ export async function apiFetch<T>(
   let response: Response;
   try {
     response = await fetch(path, {
+      credentials: 'same-origin',
       ...rest,
       headers: reqHeaders,
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -101,7 +113,7 @@ export async function apiFetch<T>(
     : null;
 
   if (!response.ok) {
-    if (response.status === 401 && memoryAdminToken) {
+    if (response.status === 401 && memoryAdminToken && !isVisitorEndpoint) {
       memoryAdminToken = null;
       for (const listener of unauthorizedListeners) {
         listener();

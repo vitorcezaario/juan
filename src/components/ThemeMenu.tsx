@@ -20,7 +20,7 @@ export const SITE_THEMES: {
 interface ThemeMenuProps {
   theme: SiteTheme;
   onChange: (theme: SiteTheme) => void;
-  placement?: 'inline' | 'floating';
+  placement?: 'inline' | 'floating' | 'corner';
 }
 
 export function ThemeMenu({
@@ -32,6 +32,7 @@ export function ThemeMenu({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const isInline = placement === 'inline';
+  const isCorner = placement === 'corner';
 
   const activeTheme =
     SITE_THEMES.find((item) => item.id === theme) ?? SITE_THEMES[0];
@@ -66,7 +67,7 @@ export function ThemeMenu({
     <div
       ref={containerRef}
       className={
-        isInline
+        isInline || isCorner
           ? 'relative shrink-0'
           : 'absolute top-2 right-3 z-30 sm:fixed sm:top-11 sm:right-10 md:top-12 md:right-11'
       }

@@ -36,6 +36,21 @@ export const SERVER_LIMITS = {
   maxSignatureStrokes: 24,
   maxSignaturePointsPerStroke: 120,
   maxSignatureTotalPoints: 900,
+  userUsernameMin: 3,
+  userUsernameMax: 24,
+  userDisplayNameMax: 40,
+  userBioMax: 240,
+  userLocationMax: 60,
+  userPronounsMax: 30,
+  userMaxSocialLinks: 5,
+  userSocialLabelMax: 32,
+  userSocialUrlMax: 300,
+  userAvatarMaxDataUrlChars: 240_000,
+  userAvatarMaxDimension: 512,
+  userPasswordMin: 8,
+  userPasswordMax: 128,
+  commentBodyMin: 2,
+  commentBodyMax: 500,
 } as const;
 
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -515,3 +530,352 @@ export function validateGuestbookSubmission(
     },
   };
 }
+
+const VISITOR_USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9._]{1,22})[a-z0-9]$/;
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'administrator',
+  'administrador',
+  'root',
+  'system',
+  'sistema',
+  'suporte',
+  'support',
+  'moderador',
+  'moderator',
+  'mod',
+  'studio',
+  'estudio',
+  'fr0ggy',
+  'fr0ggyart',
+  'anonimo',
+  'visitante',
+]);
+
+export function validateVisitorUsername(
+  raw: unknown,
+): { ok: true; username: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Informe um nome de usuário.' };
+  }
+  const normalized = raw.trim().replace(/^@+/, '').toLowerCase();
+  if (
+    normalized.length < SERVER_LIMITS.userUsernameMin ||
+    normalized.length > SERVER_LIMITS.userUsernameMax
+  ) {
+    return {
+      ok: false,
+      error: `O usuário deve ter entre ${SERVER_LIMITS.userUsernameMin} e ${SERVER_LIMITS.userUsernameMax} caracteres.`,
+    };
+  }
+  if (!VISITOR_USERNAME_PATTERN.test(normalized) || normalized.includes('..')) {
+    return {
+      ok: false,
+      error:
+        'Use apenas letras sem acento, números, ponto ou underline (começando e terminando com letra ou número).',
+    };
+  }
+  if (RESERVED_USERNAMES.has(normalized)) {
+    return {
+      ok: false,
+      error: 'Esse nome de usuário é reservado. Escolha outro.',
+    };
+  }
+  return { ok: true, username: normalized };
+}
+
+export function sanitizeVisitorDisplayName(
+  raw: unknown,
+  fallbackUsername: string,
+): string {
+  const cleaned = stripUnsafeControlChars(
+    typeof raw === 'string' ? raw : '',
+    false,
+  ).slice(0, SERVER_LIMITS.userDisplayNameMax);
+  return cleaned || fallbackUsername;
+}
+
+export function validateVisitorPassword(
+  raw: unknown,
+): { ok: true; password: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Informe uma senha.' };
+  }
+  if (raw.length < SERVER_LIMITS.userPasswordMin) {
+    return {
+      ok: false,
+      error: `A senha precisa ter pelo menos ${SERVER_LIMITS.userPasswordMin} caracteres.`,
+    };
+  }
+  if (raw.length > SERVER_LIMITS.userPasswordMax) {
+    return {
+      ok: false,
+      error: `A senha pode ter no máximo ${SERVER_LIMITS.userPasswordMax} caracteres.`,
+    };
+  }
+  return { ok: true, password: raw };
+}
+
+export type CommentTargetType = 'artwork' | 'recommendation';
+
+export function isValidCommentTargetType(
+  value: unknown,
+): value is CommentTargetType {
+  return value === 'artwork' || value === 'recommendation';
+}
+
+export function validateCommentBody(
+  raw: unknown,
+): { ok: true; body: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Escreva um comentário antes de enviar.' };
+  }
+  const cleaned = stripUnsafeControlChars(raw, true).slice(
+    0,
+    SERVER_LIMITS.commentBodyMax,
+  );
+  if (cleaned.length < SERVER_LIMITS.commentBodyMin) {
+    return { ok: false, error: 'Escreva um comentário curto antes de enviar.' };
+  }
+  return { ok: true, body: cleaned };
+}
+
+export type VisitorSocialPlatform =
+  | 'instagram'
+  | 'x'
+  | 'tiktok'
+  | 'youtube'
+  | 'spotify'
+  | 'letterboxd'
+  | 'github'
+  | 'website';
+
+export interface VisitorSocialLink {
+  platform: VisitorSocialPlatform;
+  label: string;
+  url: string;
+}
+
+const VALID_VISITOR_SOCIAL_PLATFORMS = new Set<VisitorSocialPlatform>([
+  'instagram',
+  'x',
+  'tiktok',
+  'youtube',
+  'spotify',
+  'letterboxd',
+  'github',
+  'website',
+]);
+
+const DEFAULT_SOCIAL_LABELS: Record<VisitorSocialPlatform, string> = {
+  instagram: 'Instagram',
+  x: 'X / Twitter',
+  tiktok: 'TikTok',
+  youtube: 'YouTube',
+  spotify: 'Spotify',
+  letterboxd: 'Letterboxd',
+  github: 'GitHub',
+  website: 'Site',
+};
+
+const HANDLE_BASE_URLS: Partial<Record<VisitorSocialPlatform, string>> = {
+  instagram: 'https://instagram.com/',
+  x: 'https://x.com/',
+  tiktok: 'https://tiktok.com/@',
+  youtube: 'https://youtube.com/@',
+  letterboxd: 'https://letterboxd.com/',
+  github: 'https://github.com/',
+};
+
+const SAFE_HANDLE_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/;
+
+export function sanitizeVisitorBio(raw: unknown): string {
+  return stripUnsafeControlChars(typeof raw === 'string' ? raw : '', true).slice(
+    0,
+    SERVER_LIMITS.userBioMax,
+  );
+}
+
+export function sanitizeVisitorLocation(raw: unknown): string {
+  return stripUnsafeControlChars(
+    typeof raw === 'string' ? raw : '',
+    false,
+  ).slice(0, SERVER_LIMITS.userLocationMax);
+}
+
+export function sanitizeVisitorPronouns(raw: unknown): string {
+  return stripUnsafeControlChars(
+    typeof raw === 'string' ? raw : '',
+    false,
+  ).slice(0, SERVER_LIMITS.userPronounsMax);
+}
+
+function normalizeSocialUrl(
+  platform: VisitorSocialPlatform,
+  rawUrl: unknown,
+): string | null {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.length > SERVER_LIMITS.userSocialUrlMax) return null;
+  if (CONTROL_CHAR_PATTERN.test(trimmed)) return null;
+
+  // Permite informar @usuario ou handle direto em redes conhecidas
+  if (
+    !trimmed.includes('://') &&
+    !trimmed.includes('/') &&
+    !trimmed.includes(' ') &&
+    HANDLE_BASE_URLS[platform]
+  ) {
+    const cleanHandle = trimmed.replace(/^@+/, '');
+    if (SAFE_HANDLE_PATTERN.test(cleanHandle)) {
+      return `${HANDLE_BASE_URLS[platform]}${cleanHandle}`;
+    }
+    return null;
+  }
+
+  let candidate = trimmed;
+  if (!/^https?:\/\//i.test(candidate)) {
+    // Rejeita esquemas perigosos (javascript:, data:, mailto:, file:, etc.)
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(candidate)) {
+      return null;
+    }
+    if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?:\/.*)?$/.test(candidate)) {
+      candidate = `https://${candidate}`;
+    } else {
+      return null;
+    }
+  } else if (/^http:\/\//i.test(candidate)) {
+    candidate = `https://${candidate.slice('http://'.length)}`;
+  }
+
+  if (candidate.length > SERVER_LIMITS.userSocialUrlMax) return null;
+  return isSafeHttpsUrl(candidate) ? candidate : null;
+}
+
+export function validateVisitorSocialLinks(
+  raw: unknown,
+): { ok: true; links: VisitorSocialLink[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, links: [] };
+  }
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: 'Lista de redes sociais inválida.' };
+  }
+
+  const out: VisitorSocialLink[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const item of raw) {
+    if (out.length >= SERVER_LIMITS.userMaxSocialLinks) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawPlatform =
+      typeof rec.platform === 'string' ? rec.platform.trim().toLowerCase() : 'website';
+    const platform: VisitorSocialPlatform = VALID_VISITOR_SOCIAL_PLATFORMS.has(
+      rawPlatform as VisitorSocialPlatform,
+    )
+      ? (rawPlatform as VisitorSocialPlatform)
+      : 'website';
+
+    const rawUrl = typeof rec.url === 'string' ? rec.url.trim() : '';
+    if (!rawUrl) continue;
+
+    const normalizedUrl = normalizeSocialUrl(platform, rawUrl);
+    if (!normalizedUrl) {
+      return {
+        ok: false,
+        error: `Link inválido em "${DEFAULT_SOCIAL_LABELS[platform]}". Use um @usuário válido ou um endereço https://.`,
+      };
+    }
+
+    const dedupeKey = normalizedUrl.toLowerCase();
+    if (seenUrls.has(dedupeKey)) continue;
+    seenUrls.add(dedupeKey);
+
+    const customLabel = stripUnsafeControlChars(
+      typeof rec.label === 'string' ? rec.label : '',
+      false,
+    ).slice(0, SERVER_LIMITS.userSocialLabelMax);
+
+    out.push({
+      platform,
+      label: customLabel || DEFAULT_SOCIAL_LABELS[platform],
+      url: normalizedUrl,
+    });
+  }
+
+  return { ok: true, links: out };
+}
+
+export function parseStoredVisitorSocialLinks(raw: unknown): VisitorSocialLink[] {
+  const parsed = safeJsonParseArray<unknown>(raw);
+  const validated = validateVisitorSocialLinks(parsed);
+  return validated.ok ? validated.links : [];
+}
+
+export function validateVisitorAvatarPayload(body: unknown):
+  | {
+      ok: true;
+      dataUrl: string;
+      mimeType: string;
+      width: number;
+      height: number;
+    }
+  | { ok: false; error: string } {
+  if (!body || typeof body !== 'object') {
+    return { ok: false, error: 'Payload de foto de perfil inválido.' };
+  }
+  const rec = body as Record<string, unknown>;
+  const dataUrl = typeof rec.dataUrl === 'string' ? rec.dataUrl.trim() : '';
+  const mimeType = typeof rec.mimeType === 'string' ? rec.mimeType.trim() : '';
+
+  if (
+    !dataUrl ||
+    dataUrl.length < 20 ||
+    dataUrl.length > SERVER_LIMITS.userAvatarMaxDataUrlChars ||
+    !DATA_URL_PATTERN.test(dataUrl)
+  ) {
+    return {
+      ok: false,
+      error: 'Foto de perfil inválida ou acima do limite permitido (máx. 180 KB).',
+    };
+  }
+  if (!VALID_MIME_TYPES.has(mimeType)) {
+    return {
+      ok: false,
+      error: 'Use uma imagem PNG, JPG ou WebP para a foto de perfil.',
+    };
+  }
+  if (!dataUrl.startsWith(`data:${mimeType};base64,`)) {
+    return {
+      ok: false,
+      error: 'Tipo de imagem incompatível com os dados enviados.',
+    };
+  }
+  if (!hasValidImageMagicBytes(mimeType, dataUrl)) {
+    return {
+      ok: false,
+      error: 'O arquivo enviado não corresponde a uma imagem válida.',
+    };
+  }
+
+  const width = Math.max(
+    1,
+    Math.min(SERVER_LIMITS.userAvatarMaxDimension, clampDimension(rec.width)),
+  );
+  const height = Math.max(
+    1,
+    Math.min(SERVER_LIMITS.userAvatarMaxDimension, clampDimension(rec.height)),
+  );
+
+  return {
+    ok: true,
+    dataUrl,
+    mimeType,
+    width,
+    height,
+  };
+}
+
+

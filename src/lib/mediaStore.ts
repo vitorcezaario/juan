@@ -203,6 +203,80 @@ async function prepareImagePayload(file: File): Promise<PreparedMediaPayload> {
   );
 }
 
+const MAX_AVATAR_DATA_URL_CHARS = 220_000;
+
+/**
+ * Recorta a imagem selecionada em quadrado centralizado e compacta em WebP/JPEG
+ * nítido para foto de perfil de visitante (até 360x360, leve no banco SQL).
+ */
+export async function prepareVisitorAvatarPayload(
+  file: File,
+): Promise<PreparedMediaPayload> {
+  if (!isSupportedRasterImageFile(file)) {
+    throw new Error(
+      'Formato não suportado. Escolha uma foto PNG, JPG, WebP, GIF ou AVIF.',
+    );
+  }
+
+  const img = await loadHtmlImageFromFile(file);
+  const naturalWidth = Math.max(1, img.naturalWidth || 360);
+  const naturalHeight = Math.max(1, img.naturalHeight || 360);
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Não foi possível processar a imagem neste navegador.');
+  }
+
+  const supportsWebpExport = canvas
+    .toDataURL('image/webp')
+    .startsWith('data:image/webp');
+  const targetMime: 'image/webp' | 'image/jpeg' = supportsWebpExport
+    ? 'image/webp'
+    : 'image/jpeg';
+
+  // Recorte centralizado 1:1
+  const side = Math.min(naturalWidth, naturalHeight);
+  const sx = Math.max(0, Math.floor((naturalWidth - side) / 2));
+  const sy = Math.max(0, Math.floor((naturalHeight - side) / 2));
+
+  const sizes = [360, 280, 220];
+  const qualities = [0.88, 0.8, 0.7, 0.6];
+
+  for (const targetSize of sizes) {
+    const dim = Math.min(targetSize, Math.max(128, Math.round(side)));
+    canvas.width = dim;
+    canvas.height = dim;
+    ctx.clearRect(0, 0, dim, dim);
+    if (targetMime === 'image/jpeg') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, dim, dim);
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+
+    for (const quality of qualities) {
+      const encoded = canvas.toDataURL(targetMime, quality);
+      if (
+        encoded.length <= MAX_AVATAR_DATA_URL_CHARS &&
+        DATA_URL_PATTERN.test(encoded)
+      ) {
+        return {
+          dataUrl: encoded,
+          mimeType: targetMime,
+          width: dim,
+          height: dim,
+        };
+      }
+    }
+  }
+
+  throw new Error(
+    'Não foi possível compactar a foto escolhida. Tente outra imagem menor.',
+  );
+}
+
 export async function uploadImageToMediaCollection(
   file: File,
   published: boolean,
