@@ -123,6 +123,7 @@ export interface ArtworkRecord {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
+  featured?: boolean;
   createdAt?: number;
   updatedAt?: number;
   likeCount?: number;
@@ -1168,6 +1169,7 @@ export interface ArtworkInput {
   variant: SketchVariant;
   sortOrder: number;
   published: boolean;
+  featured?: boolean;
 }
 
 export async function createArtwork(input: ArtworkInput): Promise<string> {
@@ -1191,6 +1193,7 @@ export async function createArtwork(input: ArtworkInput): Promise<string> {
       variant: sanitizeVariant(input.variant),
       sortOrder: clampSortOrder(input.sortOrder),
       published: Boolean(input.published),
+      featured: Boolean(input.featured),
     },
   });
 
@@ -1229,6 +1232,7 @@ export async function updateArtwork(
       variant: sanitizeVariant(input.variant),
       sortOrder: clampSortOrder(input.sortOrder),
       published: nextPublished,
+      featured: Boolean(input.featured),
     },
   });
 
@@ -1236,6 +1240,18 @@ export async function updateArtwork(
   if (previousStoragePath && previousStoragePath !== nextStoragePath) {
     await deleteStoredImageIfPresent(previousStoragePath);
   }
+  invalidatePublicTopicCache('artworks');
+}
+
+export async function toggleArtworkFeatured(
+  id: string,
+  featured: boolean,
+): Promise<void> {
+  await apiFetch(`/api/artworks/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    requireAuth: true,
+    body: { featured },
+  });
   invalidatePublicTopicCache('artworks');
 }
 

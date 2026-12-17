@@ -485,6 +485,7 @@ function mapArtworkRow(
     variant: sanitizeVariant(row.variant),
     sortOrder: Number(row.sort_order ?? 10),
     published: toBool(row.published),
+    featured: toBool(row.featured),
     createdAt: Number(row.created_at ?? 0),
     updatedAt: Number(row.updated_at ?? 0),
     likeCount: extras?.likeCount ?? 0,
@@ -602,6 +603,7 @@ function parseArtworkBody(body: unknown) {
       variant: sanitizeVariant(rec.variant),
       sortOrder: clampSortOrder(rec.sortOrder),
       published: Boolean(rec.published),
+      featured: Boolean(rec.featured),
     },
   };
 }
@@ -1710,8 +1712,8 @@ export function createApiRouter(): Router {
       const d = parsed.data;
       await db.execute(
         `INSERT INTO artworks
-          (id, title, alt, image_url, storage_path, width, height, variant, sort_order, published, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          (id, title, alt, image_url, storage_path, width, height, variant, sort_order, published, featured, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
         [
           id,
           d.title,
@@ -1723,6 +1725,7 @@ export function createApiRouter(): Router {
           d.variant,
           d.sortOrder,
           d.published ? 1 : 0,
+          d.featured ? 1 : 0,
           now,
           now,
         ],
@@ -1751,8 +1754,8 @@ export function createApiRouter(): Router {
         `UPDATE artworks
          SET title = $1, alt = $2, image_url = $3, storage_path = $4,
              width = $5, height = $6, variant = $7, sort_order = $8,
-             published = $9, updated_at = $10
-         WHERE id = $11`,
+             published = $9, featured = $10, updated_at = $11
+         WHERE id = $12`,
         [
           d.title,
           d.alt,
@@ -1763,6 +1766,7 @@ export function createApiRouter(): Router {
           d.variant,
           d.sortOrder,
           d.published ? 1 : 0,
+          d.featured ? 1 : 0,
           Date.now(),
           id,
         ],
@@ -1785,14 +1789,30 @@ export function createApiRouter(): Router {
         return;
       }
       const body = (req.body ?? {}) as Record<string, unknown>;
-      if (typeof body.published !== 'boolean') {
+      const updates: string[] = [];
+      const values: Array<string | number> = [];
+
+      if (typeof body.published === 'boolean') {
+        values.push(body.published ? 1 : 0);
+        updates.push(`published = $${values.length}`);
+      }
+      if (typeof body.featured === 'boolean') {
+        values.push(body.featured ? 1 : 0);
+        updates.push(`featured = $${values.length}`);
+      }
+      if (updates.length === 0) {
         res.status(400).json({ error: 'Nenhum campo válido para atualizar.' });
         return;
       }
+
+      values.push(Date.now());
+      updates.push(`updated_at = $${values.length}`);
+      values.push(id);
+
       const db = await getDb();
       const result = await db.execute(
-        'UPDATE artworks SET published = $1, updated_at = $2 WHERE id = $3',
-        [body.published ? 1 : 0, Date.now(), id],
+        `UPDATE artworks SET ${updates.join(', ')} WHERE id = $${values.length}`,
+        values,
       );
       if (result.changes === 0) {
         res.status(404).json({ error: 'Arte não encontrada.' });
@@ -1800,7 +1820,7 @@ export function createApiRouter(): Router {
       }
       res.json({ ok: true });
     } catch {
-      res.status(500).json({ error: 'Erro ao atualizar visibilidade da arte.' });
+      res.status(500).json({ error: 'Erro ao atualizar dados da arte.' });
     }
   });
 

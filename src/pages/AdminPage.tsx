@@ -52,6 +52,7 @@ import {
   subscribeAllCollectionAdmin,
   swapItemsOrder,
   toggleAdminCommentPublished,
+  toggleArtworkFeatured,
   toggleGuestbookEntryPublished,
   togglePublished,
   toggleRecommendationFeatured,
@@ -756,6 +757,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
     setAlt(item.alt ?? '');
     setVariant(item.variant);
     setPublished(item.published);
+    setFeatured(Boolean(item.featured));
     setSimpleModalOpen(true);
   };
 
@@ -928,6 +930,7 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
           variant,
           sortOrder,
           published,
+          featured,
         };
         if (editingId) {
           await updateArtwork(editingId, payload, previousStoragePath);
@@ -1085,6 +1088,30 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         error instanceof Error
           ? error.message
           : 'Erro ao alterar visibilidade.',
+      );
+    }
+  };
+
+  const handleToggleArtworkFeatured = async (
+    item: ArtworkRecord,
+    nextFeatured: boolean,
+  ) => {
+    try {
+      await toggleArtworkFeatured(item.id, nextFeatured);
+      if (nextFeatured) {
+        setStatusMessage(
+          item.published
+            ? 'Arte marcada como destaque na página inicial.'
+            : 'Arte marcada como destaque (publique para aparecer na página inicial).',
+        );
+      } else {
+        setStatusMessage('Arte removida dos destaques da página inicial.');
+      }
+    } catch (error) {
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Erro ao alterar destaque da arte.',
       );
     }
   };
@@ -2431,6 +2458,35 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
         </div>
       ) : (
         <div ref={adminListTopRef} className="flex scroll-mt-6 flex-col gap-3">
+          {activeTab === 'artworks' && (() => {
+            const featuredPublishedCount = artworks.filter(
+              (a) => a.published && a.featured,
+            ).length;
+            const activeHomeCount = Math.min(3, featuredPublishedCount);
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--page-ink)]/15 pb-2.5 text-xs text-[var(--page-ink-soft)]">
+                <span className="inline-flex items-center gap-1.5 text-[var(--page-ink)]">
+                  <Star
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      activeHomeCount > 0
+                        ? 'fill-[var(--page-accent)] text-[var(--page-accent)]'
+                        : 'text-[var(--page-ink-soft)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="tabular-nums">
+                    Destaques na página inicial: {activeHomeCount}/3
+                  </span>
+                </span>
+                <span>
+                  {featuredPublishedCount > 3
+                    ? `${featuredPublishedCount} marcadas · as 3 primeiras publicadas na ordem do mural aparecem na home.`
+                    : 'Use a estrela para escolher — as 3 primeiras marcadas na ordem do mural aparecem na home.'}
+                </span>
+              </div>
+            );
+          })()}
+
           {supportsAdminListTools && displayedItems.length > 3 && (
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div className="relative flex min-w-[210px] flex-1 items-center sm:max-w-[320px]">
@@ -2553,6 +2609,19 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
               thumbUrl = art.imageUrl;
               primaryLabel = art.title || art.alt || `Arte ${displayNumber}`;
               secondaryParts.push(`${art.width}×${art.height}`);
+              if (art.featured) {
+                const activeFeaturedIds = artworks
+                  .filter((a) => a.published && a.featured)
+                  .slice(0, 3)
+                  .map((a) => a.id);
+                if (!art.published) {
+                  secondaryParts.push('★ destaque (rascunho)');
+                } else if (activeFeaturedIds.includes(art.id)) {
+                  secondaryParts.push('★ destaque na home');
+                } else {
+                  secondaryParts.push('★ destaque (após as 3 primeiras)');
+                }
+              }
             } else if (activeTab === 'photos') {
               const ph = item as PhotoRecord;
               thumbUrl = ph.imageUrl;
@@ -2658,6 +2727,40 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                     >
                       <ArrowDown className="h-4 w-4" aria-hidden="true" />
                     </button>
+                    {activeTab === 'artworks' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const art = item as ArtworkRecord;
+                          void handleToggleArtworkFeatured(art, !art.featured);
+                        }}
+                        aria-pressed={Boolean((item as ArtworkRecord).featured)}
+                        aria-label={
+                          (item as ArtworkRecord).featured
+                            ? 'Remover dos destaques da home'
+                            : 'Marcar como destaque na home'
+                        }
+                        title={
+                          (item as ArtworkRecord).featured
+                            ? 'Remover dos destaques da home'
+                            : 'Marcar como destaque na home'
+                        }
+                        className={`inline-flex h-9 w-9 cursor-pointer items-center justify-center transition-colors hover:bg-[var(--page-hover-tint)] ${
+                          (item as ArtworkRecord).featured
+                            ? 'text-[var(--page-accent)]'
+                            : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                        }`}
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            (item as ArtworkRecord).featured
+                              ? 'fill-[var(--page-accent)]'
+                              : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
                     {activeTab === 'recommendations' && (
                       <button
                         type="button"
@@ -3312,7 +3415,9 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                         <span>Publicado no site</span>
                       </label>
 
-                      {activeTab === 'recommendations' && recSubTab === 'album' && (
+                      {(activeTab === 'artworks' ||
+                        (activeTab === 'recommendations' &&
+                          recSubTab === 'album')) && (
                         <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--page-ink)]">
                           <input
                             type="checkbox"
@@ -3329,7 +3434,11 @@ export function AdminPage({ onBackToSite, onNavigate }: AdminPageProps) {
                               }`}
                               aria-hidden="true"
                             />
-                            <span>Destacar no topo</span>
+                            <span>
+                              {activeTab === 'artworks'
+                                ? 'Destaque na home'
+                                : 'Destacar no topo'}
+                            </span>
                           </span>
                         </label>
                       )}

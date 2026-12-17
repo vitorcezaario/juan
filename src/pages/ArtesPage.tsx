@@ -253,7 +253,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
     }));
   }, [artworks, hasLoaded]);
 
-  const weeklyHighlightState = useMemo(() => {
+  const featuredHighlightState = useMemo(() => {
     if (artworks.length === 0) {
       return {
         mode: 'empty' as const,
@@ -262,29 +262,14 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
     }
 
     const indexed = artworks.map((artwork, index) => ({ artwork, index }));
-    const withWeekly = indexed.filter(
-      ({ artwork }) => (artwork.weeklyLikeCount ?? 0) > 0,
+    const selectedByArtist = indexed.filter(({ artwork }) =>
+      Boolean(artwork.featured),
     );
-    if (withWeekly.length > 0) {
-      withWeekly.sort(
-        (a, b) =>
-          (b.artwork.weeklyLikeCount ?? 0) - (a.artwork.weeklyLikeCount ?? 0) ||
-          (b.artwork.likeCount ?? 0) - (a.artwork.likeCount ?? 0) ||
-          a.index - b.index,
-      );
-      return { mode: 'weekly' as const, items: withWeekly.slice(0, 3) };
-    }
-
-    const withAllTime = indexed.filter(
-      ({ artwork }) => (artwork.likeCount ?? 0) > 0,
-    );
-    if (withAllTime.length > 0) {
-      withAllTime.sort(
-        (a, b) =>
-          (b.artwork.likeCount ?? 0) - (a.artwork.likeCount ?? 0) ||
-          a.index - b.index,
-      );
-      return { mode: 'allTime' as const, items: withAllTime.slice(0, 3) };
+    if (selectedByArtist.length > 0) {
+      return {
+        mode: 'featured' as const,
+        items: selectedByArtist.slice(0, 3),
+      };
     }
 
     return { mode: 'starter' as const, items: indexed.slice(0, 3) };
@@ -1213,10 +1198,10 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
         </div>
       )}
 
-      {/* Seção de destaque: artes mais curtidas da semana */}
-      {hasPublishedArtworks && weeklyHighlightState.items.length > 0 && (
+      {/* Seção de destaques: até as 3 primeiras artes selecionadas pelo artista */}
+      {hasPublishedArtworks && featuredHighlightState.items.length > 0 && (
         <section
-          aria-labelledby="weekly-highlights-heading"
+          aria-labelledby="featured-artworks-heading"
           className="mt-3 flex w-full max-w-[820px] flex-col items-center gap-5 pt-2 sm:mt-5"
         >
           <SketchDivider
@@ -1228,52 +1213,53 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
 
           <div className="flex w-full flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
             <div className="flex items-center gap-2">
-              <SketchHeartIcon
-                liked
-                className="h-4 w-4 shrink-0 text-[var(--page-accent)]"
-              />
+              <SketchStarIcon className="h-4 w-4 shrink-0 text-[var(--page-accent)]" />
               <h2
-                id="weekly-highlights-heading"
+                id="featured-artworks-heading"
                 className="font-sketch text-[22px] leading-tight text-balance text-[var(--page-ink)] sm:text-[24px]"
               >
-                mais curtidas da semana
+                destaques
               </h2>
             </div>
 
-            <p className="text-xs text-[var(--page-ink-soft)]">
-              {weeklyHighlightState.mode === 'weekly'
-                ? 'últimos 7 dias · clique para abrir no mural'
-                : weeklyHighlightState.mode === 'allTime'
-                  ? 'sem curtidas nos últimos 7 dias · mais queridas do mural'
-                  : 'nenhuma curtida esta semana ainda · destaque do mural'}
-            </p>
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-xs text-[var(--page-ink-soft)]">
+              <p>
+                {featuredHighlightState.mode === 'featured'
+                  ? 'seleção do artista · clique para abrir no mural'
+                  : 'seleção inicial do mural · clique para abrir'}
+              </p>
+              {isAdmin && onOpenAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="font-sketch cursor-pointer text-[var(--page-accent)] underline decoration-[var(--page-accent)]/50 underline-offset-4 transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                >
+                  escolher destaques
+                </button>
+              )}
+            </div>
           </div>
 
           <div
             className={`grid w-full gap-4 sm:gap-5 ${
-              weeklyHighlightState.items.length === 1
+              featuredHighlightState.items.length === 1
                 ? 'max-w-[300px] grid-cols-1'
-                : weeklyHighlightState.items.length === 2
+                : featuredHighlightState.items.length === 2
                   ? 'max-w-[560px] grid-cols-1 sm:grid-cols-2'
                   : 'grid-cols-1 sm:grid-cols-3'
             }`}
           >
-            {weeklyHighlightState.items.map(({ artwork, index }, rank) => {
+            {featuredHighlightState.items.map(({ artwork, index }) => {
               const isCurrent = index === safeIndex;
               const numLabel = String(index + 1).padStart(2, '0');
               const displayTitle = artwork.title || `Arte #${numLabel}`;
-              const weeklyCount = artwork.weeklyLikeCount ?? 0;
               const totalLikes = artwork.likeCount ?? 0;
               const isLiked = isSignedIn && Boolean(artwork.likedByMe);
               const commentsCount = commentCounts.artwork[artwork.id] ?? 0;
-              const rankLabel = `${rank + 1}º`;
-
               const likesText =
-                weeklyHighlightState.mode === 'weekly'
-                  ? `${weeklyCount} ${weeklyCount === 1 ? 'curtida na semana' : 'curtidas na semana'}`
-                  : totalLikes > 0
-                    ? `${totalLikes} ${totalLikes === 1 ? 'curtida' : 'curtidas'}`
-                    : 'curtir';
+                totalLikes > 0
+                  ? `${totalLikes} ${totalLikes === 1 ? 'curtida' : 'curtidas'}`
+                  : 'curtir';
 
               return (
                 <article key={artwork.id} className="flex min-w-0 flex-col">
@@ -1311,13 +1297,13 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
                           className="group flex min-w-0 cursor-pointer items-baseline gap-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
                         >
                           <span
-                            className={`font-sketch shrink-0 text-[13px] tabular-nums ${
-                              rank === 0 || isCurrent
+                            className={`font-sketch shrink-0 text-[12px] tabular-nums ${
+                              isCurrent
                                 ? 'text-[var(--page-accent)]'
-                                : 'text-[var(--page-ink-soft)]'
+                                : 'text-[var(--page-ink-soft)] opacity-75'
                             }`}
                           >
-                            {rankLabel}
+                            #{numLabel}
                           </span>
                           <span
                             className={`font-sketch truncate text-[16px] leading-snug underline-offset-4 group-hover:underline ${
@@ -1506,3 +1492,25 @@ function SketchHeartIcon({
     </svg>
   );
 }
+
+function SketchStarIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M 12.1 2.9 L 14.8 8.7 L 21.1 9.5 L 16.4 13.8 L 17.6 20.1 L 12.0 17.0 L 6.3 20.0 L 7.5 13.7 L 2.9 9.4 L 9.2 8.6 Z"
+        fill="currentColor"
+        fillOpacity={0.22}
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+

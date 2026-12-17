@@ -89,6 +89,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     variant TEXT NOT NULL DEFAULT 'a',
     sort_order INTEGER NOT NULL DEFAULT 10,
     published INTEGER NOT NULL DEFAULT 1,
+    featured INTEGER NOT NULL DEFAULT 0,
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
   )`,
@@ -329,6 +330,7 @@ const PG_SAFE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS gallery_json TEXT NOT NULL DEFAULT '[]'`,
   `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS preview_track_json TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE artworks ADD COLUMN IF NOT EXISTS featured INTEGER NOT NULL DEFAULT 0`,
 ];
 
 const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
@@ -343,6 +345,16 @@ const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
   {
     name: 'last_seen_at',
     ddl: `ALTER TABLE fr0ggy_admin_sessions ADD COLUMN last_seen_at BIGINT NOT NULL DEFAULT 0`,
+  },
+];
+
+const SQLITE_ARTWORK_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'featured',
+    ddl: `ALTER TABLE artworks ADD COLUMN featured INTEGER NOT NULL DEFAULT 0`,
   },
 ];
 
@@ -725,6 +737,17 @@ export function getDb(): Promise<SqlDatabase> {
           const colNames = new Set(existingCols.map((c) => String(c.name)));
           for (const col of SQLITE_SESSION_COLUMNS) {
             if (!colNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingArtworkCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(artworks)',
+          );
+          const artworkColNames = new Set(
+            existingArtworkCols.map((c) => String(c.name)),
+          );
+          for (const col of SQLITE_ARTWORK_COLUMNS) {
+            if (!artworkColNames.has(col.name)) {
               await adapter.execute(col.ddl);
             }
           }
