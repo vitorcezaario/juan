@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Bookmark } from 'lucide-react';
 import {
   SketchArrow,
   SketchBox,
@@ -9,6 +10,7 @@ import {
 import { GalleryArtworkImage } from '../components/GalleryArtworkImage';
 import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import { useAdminAuth } from '../contexts/AdminAuthContext';
+import { useVisitorAuth } from '../contexts/VisitorAuthContext';
 import { useEffectsPreference } from '../contexts/EffectsPreferenceContext';
 import { usePreloadGalleryImages } from '../lib/artworkManifest';
 import {
@@ -22,7 +24,9 @@ import {
   getCachedPublishedArtworks,
   hasCachedPublishedArtworks,
   subscribeCommentCounts,
+  subscribeMyBookmarks,
   subscribePublishedArtworks,
+  toggleUserBookmark,
   type ArtworkRecord,
   type CommentCountsMap,
 } from '../lib/portfolioData';
@@ -145,6 +149,7 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const reduceMotion = Boolean(prefersReducedMotion || shouldReduceEffects);
   const disableBlurFilter = reduceMotion || isTouchDevice;
   const { isAdmin } = useAdminAuth();
+  const { isSignedIn, openAuthModal } = useVisitorAuth();
   const [artworks, setArtworks] = useState<ArtworkRecord[]>(
     getCachedPublishedArtworks,
   );
@@ -163,9 +168,14 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const [commentCounts, setCommentCounts] = useState<CommentCountsMap>(
     getCachedCommentCounts,
   );
+  const [savedArtworkIds, setSavedArtworkIds] = useState<Set<string>>(
+    new Set(),
+  );
+  const [bookmarkBusy, setBookmarkBusy] = useState(false);
   const touchStartXRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const muralTopRef = useRef<HTMLDivElement | null>(null);
+  const handledDeepLinkRef = useRef(false);
 
   useEffect(() => {
     return subscribePublishedArtworks(
@@ -183,6 +193,30 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   useEffect(() => {
     return subscribeCommentCounts(setCommentCounts);
   }, []);
+
+  useEffect(() => {
+    return subscribeMyBookmarks(({ artworkIds }) => {
+      setSavedArtworkIds(artworkIds);
+    });
+  }, []);
+
+  // Permite abrir diretamente uma arte salva pelo link /?arte=<id>
+  useEffect(() => {
+    if (handledDeepLinkRef.current || artworks.length === 0) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const targetId = params.get('arte');
+    if (!targetId) return;
+    const idx = artworks.findIndex((item) => item.id === targetId);
+    if (idx >= 0) {
+      handledDeepLinkRef.current = true;
+      setCurrentIndex(idx);
+      params.delete('arte');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}`;
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [artworks]);
 
   useEffect(() => {
     if (isSearchOpen) {
@@ -348,6 +382,33 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const activeCommentCount = hasPublishedArtworks
     ? commentCounts.artwork[activeSlot.id] ?? 0
     : 0;
+  const isActiveArtworkSaved =
+    hasPublishedArtworks && isSignedIn && savedArtworkIds.has(activeSlot.id);
+
+  const handleToggleArtworkBookmark = useCallback(async () => {
+    if (!hasPublishedArtworks || bookmarkBusy) return;
+    if (!isSignedIn) {
+      openAuthModal(
+        'login',
+        'Entre ou crie uma conta rápida para salvar artes na sua ficha.',
+      );
+      return;
+    }
+    setBookmarkBusy(true);
+    try {
+      await toggleUserBookmark('artwork', activeSlot.id);
+    } catch {
+      // Silencioso para manter o mural fluido
+    } finally {
+      setBookmarkBusy(false);
+    }
+  }, [
+    activeSlot.id,
+    bookmarkBusy,
+    hasPublishedArtworks,
+    isSignedIn,
+    openAuthModal,
+  ]);
 
   useEffect(() => {
     if (!hasMultiple) return;
@@ -686,10 +747,37 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
                 <SketchCommentIcon className="sketch-boil-target h-3.5 w-3.5" />
                 <span>comentários</span>
                 {activeCommentCount > 0 && (
-                  <span className="font-sans text-[11px] tabular-nums opacity-75">
+                  <span className="text-[11px] tabular-nums opacity-75">
                     · {activeCommentCount}
                   </span>
                 )}
+              </button>
+
+              <span aria-hidden="true" className="text-xs opacity-35">
+                ·
+              </span>
+
+              <button
+                type="button"
+                disabled={bookmarkBusy}
+                onClick={() => void handleToggleArtworkBookmark()}
+                aria-pressed={isActiveArtworkSaved}
+                aria-label={
+                  isActiveArtworkSaved
+                    ? 'Remover esta arte dos salvos'
+                    : 'Salvar esta arte na sua ficha'
+                }
+                className={`font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  isActiveArtworkSaved
+                    ? 'text-[var(--page-accent)] opacity-100'
+                    : 'opacity-80 hover:text-[var(--page-ink)] hover:opacity-100'
+                }`}
+              >
+                <Bookmark
+                  className={`h-3.5 w-3.5 ${isActiveArtworkSaved ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isActiveArtworkSaved ? 'salvo' : 'salvar'}</span>
               </button>
             </div>
           )}

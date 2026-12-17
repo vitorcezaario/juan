@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpRight,
+  Bookmark,
   BookOpen,
   Check,
   Globe,
@@ -11,6 +12,7 @@ import {
   MapPin,
   MessageSquare,
   Music2,
+  Palette,
   PenLine,
   Sparkles,
   UserPen,
@@ -25,10 +27,12 @@ import {
   type PublicVisitorProfile,
   type VisitorSocialLink,
 } from '../contexts/VisitorAuthContext';
-import { apiFetch } from '../lib/apiClient';
+import { apiFetch, subscribeTopicChange } from '../lib/apiClient';
+import { useResolvedMediaUrl } from '../lib/mediaStore';
 import type {
   CommentTargetType,
   GuestbookEntryRecord,
+  SavedProfileItem,
 } from '../lib/portfolioData';
 import { getVisitorInkColor } from '../lib/visitorInk';
 
@@ -51,12 +55,38 @@ interface ProfileApiResponse {
   stats: {
     commentCount: number;
     guestbookCount: number;
+    bookmarkCount?: number;
   };
   recentComments: ProfileRecentComment[];
   recentGuestbook: GuestbookEntryRecord[];
+  savedItems?: SavedProfileItem[];
 }
 
-type ActivityTab = 'comments' | 'guestbook';
+type ActivityTab = 'comments' | 'guestbook' | 'saved';
+
+function SavedItemThumb({ src, alt }: { src: string; alt: string }) {
+  const { resolvedUrl } = useResolvedMediaUrl(src, { preferDirect: true });
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src, resolvedUrl]);
+
+  if (!src || !resolvedUrl || failed) return null;
+
+  return (
+    <div className="h-14 w-14 shrink-0 overflow-hidden border border-[var(--page-ink)]/25 bg-[var(--page-surface-inner)]/60 sm:h-16 sm:w-16">
+      <img
+        src={resolvedUrl}
+        alt={alt}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="h-full w-full object-cover"
+      />
+    </div>
+  );
+}
 
 function formatMemberSince(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
@@ -195,48 +225,68 @@ export function ProfilePage({ username }: ProfilePageProps) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setNotFound(false);
-    setError(null);
 
-    void apiFetch<ProfileApiResponse>(
-      `/api/users/${encodeURIComponent(normalizedUsername)}`,
-      { cache: 'no-store' },
-    )
-      .then((res) => {
-        if (!active) return;
-        setData(res);
-        if (
-          res.recentComments.length === 0 &&
-          res.recentGuestbook.length > 0
-        ) {
-          setActiveTab('guestbook');
-        } else {
-          setActiveTab('comments');
-        }
-      })
-      .catch((err) => {
-        if (!active) return;
-        const status =
-          typeof err === 'object' && err !== null && 'status' in err
-            ? Number((err as { status?: number }).status)
-            : 0;
-        if (status === 404) {
-          setNotFound(true);
-        } else {
-          setError(
-            err instanceof Error
-              ? err.message
-              : 'Não foi possível abrir esta ficha agora.',
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const loadProfile = (isInitial: boolean) => {
+      if (isInitial) {
+        setLoading(true);
+        setNotFound(false);
+        setError(null);
+      }
+
+      void apiFetch<ProfileApiResponse>(
+        `/api/users/${encodeURIComponent(normalizedUsername)}`,
+        { cache: 'no-store' },
+      )
+        .then((res) => {
+          if (!active) return;
+          setData(res);
+          if (isInitial) {
+            const savedCount = res.savedItems?.length ?? 0;
+            if (
+              res.recentComments.length === 0 &&
+              res.recentGuestbook.length > 0
+            ) {
+              setActiveTab('guestbook');
+            } else if (
+              res.recentComments.length === 0 &&
+              res.recentGuestbook.length === 0 &&
+              savedCount > 0
+            ) {
+              setActiveTab('saved');
+            } else {
+              setActiveTab('comments');
+            }
+          }
+        })
+        .catch((err) => {
+          if (!active || !isInitial) return;
+          const status =
+            typeof err === 'object' && err !== null && 'status' in err
+              ? Number((err as { status?: number }).status)
+              : 0;
+          if (status === 404) {
+            setNotFound(true);
+          } else {
+            setError(
+              err instanceof Error
+                ? err.message
+                : 'Não foi possível abrir esta ficha agora.',
+            );
+          }
+        })
+        .finally(() => {
+          if (active && isInitial) setLoading(false);
+        });
+    };
+
+    loadProfile(true);
+    const unsubscribeBookmarks = subscribeTopicChange('bookmarks', () => {
+      if (active) loadProfile(false);
+    });
 
     return () => {
       active = false;
+      unsubscribeBookmarks();
     };
   }, [normalizedUsername]);
 
@@ -285,7 +335,7 @@ export function ProfilePage({ username }: ProfilePageProps) {
           <VisitorAvatar
             username={normalizedUsername}
             size="lg"
-            frame="polaroid"
+            frame="sketch"
           />
           <div className="flex flex-col gap-1">
             <h1 className="font-sketch text-2xl text-[var(--page-ink)]">
@@ -347,6 +397,8 @@ export function ProfilePage({ username }: ProfilePageProps) {
   }
 
   const { profile, stats, recentComments, recentGuestbook } = data;
+  const savedItems = data.savedItems ?? [];
+  const bookmarkCount = stats.bookmarkCount ?? savedItems.length;
   const inkColor = getVisitorInkColor(profile.accentInk);
   const safeSocialLinks = (profile.socialLinks ?? []).filter(
     (link) => typeof link.url === 'string' && link.url.startsWith('https://'),
@@ -420,7 +472,7 @@ export function ProfilePage({ username }: ProfilePageProps) {
                 name={profile.displayName}
                 username={profile.username}
                 size="xl"
-                frame="polaroid"
+                frame="sketch"
                 accentRing
                 accentColor={inkColor}
               />
@@ -587,6 +639,11 @@ export function ProfilePage({ username }: ProfilePageProps) {
             </span>
             {stats.guestbookCount}{' '}
             {stats.guestbookCount === 1 ? 'recado assinado' : 'recados assinados'}
+            <span aria-hidden="true" className="mx-2 opacity-45">
+              ·
+            </span>
+            {bookmarkCount}{' '}
+            {bookmarkCount === 1 ? 'item salvo' : 'itens salvos'}
           </p>
           {profile.isSiteAuthor && (
             <button
@@ -656,6 +713,31 @@ export function ProfilePage({ username }: ProfilePageProps) {
               )}
             </span>
           </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'saved'}
+            onClick={() => setActiveTab('saved')}
+            className={`font-sketch relative inline-flex min-h-[38px] cursor-pointer flex-col items-start justify-center px-1 text-[17px] whitespace-nowrap transition-colors ${
+              activeTab === 'saved'
+                ? 'text-[var(--page-ink)]'
+                : 'text-[var(--page-ink-soft)] opacity-65 hover:opacity-100'
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>salvos</span>
+              <span className="text-[11px] tabular-nums opacity-75">
+                ({bookmarkCount})
+              </span>
+            </span>
+            <span className="mt-0.5 block h-2.5 w-full">
+              {activeTab === 'saved' && (
+                <ProfileInkUnderline color={inkColor} />
+              )}
+            </span>
+          </button>
         </div>
 
         {activeTab === 'comments' ? (
@@ -710,56 +792,136 @@ export function ProfilePage({ username }: ProfilePageProps) {
               })}
             </div>
           )
-        ) : recentGuestbook.length === 0 ? (
+        ) : activeTab === 'guestbook' ? (
+          recentGuestbook.length === 0 ? (
+            <p className="py-4 font-sketch text-[15px] text-[var(--page-ink-soft)] opacity-80">
+              {isOwnProfile
+                ? 'você ainda não deixou um recado no caderno.'
+                : 'nenhum recado assinado no caderno ainda.'}
+            </p>
+          ) : (
+            <div className="flex flex-col divide-y divide-dashed divide-[var(--page-ink)]/18">
+              {recentGuestbook.map((entry) => {
+                const dateLabel = formatShortDate(entry.createdAt);
+                return (
+                  <motion.article
+                    key={entry.id}
+                    initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.16 }}
+                    className="flex flex-col gap-2 py-3.5 first:pt-1"
+                  >
+                    <div className="flex items-baseline justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => dispatchAppNavigate('/recados')}
+                        style={{ color: inkColor }}
+                        className="cursor-pointer font-sketch text-[14px] underline-offset-4 hover:underline"
+                      >
+                        no caderno de recados
+                      </button>
+                      {dateLabel && (
+                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-75">
+                          {dateLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    {entry.message && (
+                      <p className="whitespace-pre-line text-[14px] leading-[1.68] break-words text-[var(--page-ink)]/95">
+                        {entry.message}
+                      </p>
+                    )}
+
+                    {entry.signatureStrokes && entry.signatureStrokes.length > 0 && (
+                      <div className="max-w-[260px] pt-0.5">
+                        <SignatureSvg
+                          strokes={entry.signatureStrokes}
+                          strokeWidth={2}
+                          className="h-12 w-full"
+                          label={`Assinatura de ${entry.author}`}
+                        />
+                      </div>
+                    )}
+                  </motion.article>
+                );
+              })}
+            </div>
+          )
+        ) : savedItems.length === 0 ? (
           <p className="py-4 font-sketch text-[15px] text-[var(--page-ink-soft)] opacity-80">
             {isOwnProfile
-              ? 'você ainda não deixou um recado no caderno.'
-              : 'nenhum recado assinado no caderno ainda.'}
+              ? 'você ainda não salvou nenhuma arte ou nota do diário.'
+              : 'nenhuma arte ou nota salva por aqui ainda.'}
           </p>
         ) : (
           <div className="flex flex-col divide-y divide-dashed divide-[var(--page-ink)]/18">
-            {recentGuestbook.map((entry) => {
-              const dateLabel = formatShortDate(entry.createdAt);
+            {savedItems.map((item) => {
+              const dateLabel = formatShortDate(item.savedAt);
+              const isArtwork = item.targetType === 'artwork';
+              const targetHref = isArtwork
+                ? `/?arte=${encodeURIComponent(item.targetId)}`
+                : item.slug
+                  ? `/diario/${encodeURIComponent(item.slug)}`
+                  : '/diario';
+
               return (
                 <motion.article
-                  key={entry.id}
+                  key={item.id}
                   initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.16 }}
-                  className="flex flex-col gap-2 py-3.5 first:pt-1"
+                  className="py-3.5 first:pt-1"
                 >
-                  <div className="flex items-baseline justify-between gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => dispatchAppNavigate('/recados')}
-                      style={{ color: inkColor }}
-                      className="cursor-pointer font-sketch text-[14px] underline-offset-4 hover:underline"
-                    >
-                      no caderno de recados
-                    </button>
-                    {dateLabel && (
-                      <span className="shrink-0 text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-75">
-                        {dateLabel}
-                      </span>
+                  <button
+                    type="button"
+                    onClick={() => dispatchAppNavigate(targetHref)}
+                    className="group flex w-full cursor-pointer items-start gap-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                  >
+                    {item.imageUrl && (
+                      <SavedItemThumb src={item.imageUrl} alt={item.title} />
                     )}
-                  </div>
 
-                  {entry.message && (
-                    <p className="whitespace-pre-line text-[14px] leading-[1.68] break-words text-[var(--page-ink)]/95">
-                      {entry.message}
-                    </p>
-                  )}
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-[11.5px] text-[var(--page-ink-soft)]">
+                          {isArtwork ? (
+                            <Palette className="h-3 w-3 opacity-80" aria-hidden="true" />
+                          ) : (
+                            <BookOpen className="h-3 w-3 opacity-80" aria-hidden="true" />
+                          )}
+                          <span>{isArtwork ? 'arte salva' : 'nota do diário'}</span>
+                          {!isArtwork && item.mood && (
+                            <>
+                              <span aria-hidden="true" className="opacity-45">
+                                ·
+                              </span>
+                              <span>{item.mood}</span>
+                            </>
+                          )}
+                        </span>
 
-                  {entry.signatureStrokes && entry.signatureStrokes.length > 0 && (
-                    <div className="max-w-[260px] pt-0.5">
-                      <SignatureSvg
-                        strokes={entry.signatureStrokes}
-                        strokeWidth={2}
-                        className="h-12 w-full"
-                        label={`Assinatura de ${entry.author}`}
-                      />
+                        {dateLabel && (
+                          <span className="shrink-0 text-[11px] tabular-nums text-[var(--page-ink-soft)] opacity-75">
+                            {dateLabel}
+                          </span>
+                        )}
+                      </div>
+
+                      <h3
+                        style={{ color: inkColor }}
+                        className="font-sketch text-[16px] leading-snug underline-offset-4 group-hover:underline"
+                      >
+                        {item.title || (isArtwork ? 'Arte sem título' : 'Nota do diário')}
+                      </h3>
+
+                      {!isArtwork && item.excerpt && (
+                        <p className="line-clamp-2 text-[13.5px] leading-relaxed text-[var(--page-ink)]/85">
+                          {item.excerpt}
+                        </p>
+                      )}
                     </div>
-                  )}
+                  </button>
                 </motion.article>
               );
             })}

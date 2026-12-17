@@ -51,6 +51,11 @@ export const FIELD_LIMITS = {
   blogBodyMax: 8000,
   blogMoodMax: 60,
   blogListeningMax: 100,
+  blogMaxTags: 5,
+  blogTagMax: 24,
+  blogMaxGallery: 6,
+  diaryQuestionMax: 360,
+  diaryAnswerMax: 2000,
   aboutDisplayName: 80,
   aboutRole: 120,
   aboutBio: 2000,
@@ -219,6 +224,14 @@ export interface CommentCountsMap {
   blog: Record<string, number>;
 }
 
+export interface BlogGalleryImage {
+  url: string;
+  storagePath?: string;
+  width: number;
+  height: number;
+  caption?: string;
+}
+
 export interface BlogPostRecord {
   id: string;
   slug: string;
@@ -230,6 +243,9 @@ export interface BlogPostRecord {
   storagePath: string;
   width: number;
   height: number;
+  tags: string[];
+  gallery: BlogGalleryImage[];
+  previewTrack?: PreviewTrack | null;
   variant: SketchVariant;
   pinned: boolean;
   published: boolean;
@@ -237,6 +253,7 @@ export interface BlogPostRecord {
   updatedAt: number;
   likeCount: number;
   likedByMe: boolean;
+  bookmarkedByMe?: boolean;
   commentCount: number;
 }
 
@@ -249,9 +266,55 @@ export interface BlogPostInput {
   storagePath?: string;
   width?: number;
   height?: number;
+  tags?: string[];
+  gallery?: BlogGalleryImage[];
+  previewTrack?: PreviewTrack | null;
   variant?: SketchVariant;
   pinned?: boolean;
   published?: boolean;
+}
+
+export type BookmarkTargetType = 'artwork' | 'blog';
+
+export interface SavedProfileItem {
+  id: string;
+  targetType: BookmarkTargetType;
+  targetId: string;
+  title: string;
+  slug: string;
+  imageUrl: string;
+  excerpt: string;
+  mood: string;
+  savedAt: number;
+}
+
+export interface VisitorNotificationRecord {
+  id: string;
+  kind: 'comment_reply' | 'qa_answered';
+  actorUsername: string;
+  actorDisplayName: string;
+  actorAvatarUrl: string;
+  targetType: string;
+  targetId: string;
+  targetSlug: string;
+  targetLabel: string;
+  excerpt: string;
+  readAt: number;
+  createdAt: number;
+}
+
+export interface DiaryQuestionRecord {
+  id: string;
+  userId: string;
+  authorUsername: string;
+  authorDisplayName: string;
+  authorAvatarUrl: string;
+  authorAccentInk?: VisitorAccentInk;
+  question: string;
+  answer: string;
+  published: boolean;
+  answeredAt: number;
+  createdAt: number;
 }
 
 export interface GuestbookSubmissionInput {
@@ -836,7 +899,9 @@ export function prefetchPublicPortfolio(): Promise<void> {
         commentCounts?: {
           artwork?: Record<string, number>;
           recommendation?: Record<string, number>;
+          blog?: Record<string, number>;
         };
+        latestDiaryPublishedAt?: number;
       }>('/api/bootstrap');
 
       const ts = Date.now();
@@ -866,6 +931,9 @@ export function prefetchPublicPortfolio(): Promise<void> {
       publicCache.timestamps.listening = ts;
       publicCache.timestamps.about = ts;
       hydrateCommentCounts(data?.commentCounts);
+      if (typeof data?.latestDiaryPublishedAt === 'number') {
+        updateLatestDiaryPublishedAt(data.latestDiaryPublishedAt);
+      }
       persistSessionCache();
 
       // Notifica assinantes já montados (evita tela vazia caso o fetch individual tenha falhado antes do bootstrap)
@@ -2348,8 +2416,15 @@ export function subscribePublishedBlogPosts(
       if (!active) return;
       const items = Array.isArray(res?.items) ? res.items : [];
       cachedPublishedBlogPosts = items;
+      let latestCreatedAt = 0;
       for (const item of items) {
         setCachedItemCommentCount('blog', item.id, item.commentCount);
+        if (item.createdAt > latestCreatedAt) {
+          latestCreatedAt = item.createdAt;
+        }
+      }
+      if (latestCreatedAt > 0) {
+        updateLatestDiaryPublishedAt(latestCreatedAt);
       }
       onData(items);
     } catch (error) {
@@ -2446,6 +2521,9 @@ export async function createBlogPost(
   let storagePath = input.storagePath ?? '';
   let width = input.width ?? 0;
   let height = input.height ?? 0;
+  const gallery: BlogGalleryImage[] = Array.isArray(input.gallery)
+    ? [...input.gallery]
+    : [];
 
   if (imageFile) {
     const uploaded = await uploadImageToMediaCollection(
@@ -2456,6 +2534,20 @@ export async function createBlogPost(
     storagePath = uploaded.storagePath;
     width = uploaded.width;
     height = uploaded.height;
+    if (!gallery.some((img) => img.url === uploaded.url)) {
+      gallery.unshift({
+        url: uploaded.url,
+        storagePath: uploaded.storagePath,
+        width: uploaded.width,
+        height: uploaded.height,
+        caption: '',
+      });
+    }
+  } else if (gallery.length > 0 && !imageUrl) {
+    imageUrl = gallery[0].url;
+    storagePath = gallery[0].storagePath ?? '';
+    width = gallery[0].width;
+    height = gallery[0].height;
   }
 
   const res = await apiFetch<{ post: BlogPostRecord }>('/api/admin/blog', {
@@ -2470,6 +2562,9 @@ export async function createBlogPost(
       storagePath,
       width,
       height,
+      tags: input.tags ?? [],
+      gallery: gallery.slice(0, FIELD_LIMITS.blogMaxGallery),
+      previewTrack: input.previewTrack ?? null,
       variant: sanitizeVariant(input.variant),
       pinned: Boolean(input.pinned),
       published: input.published ?? true,
@@ -2503,6 +2598,27 @@ export async function updateBlogPost(
       FIELD_LIMITS.blogListeningMax,
     );
   }
+  if (input.tags !== undefined) {
+    payload.tags = input.tags;
+  }
+  if (input.gallery !== undefined) {
+    const nextGallery = input.gallery.slice(0, FIELD_LIMITS.blogMaxGallery);
+    payload.gallery = nextGallery;
+    if (nextGallery.length > 0) {
+      payload.imageUrl = nextGallery[0].url;
+      payload.storagePath = nextGallery[0].storagePath ?? '';
+      payload.width = nextGallery[0].width;
+      payload.height = nextGallery[0].height;
+    } else {
+      payload.imageUrl = '';
+      payload.storagePath = '';
+      payload.width = 0;
+      payload.height = 0;
+    }
+  }
+  if (input.previewTrack !== undefined) {
+    payload.previewTrack = input.previewTrack;
+  }
   if (input.variant !== undefined) {
     payload.variant = sanitizeVariant(input.variant);
   }
@@ -2527,6 +2643,7 @@ export async function updateBlogPost(
     payload.storagePath = '';
     payload.width = 0;
     payload.height = 0;
+    payload.gallery = [];
   }
 
   const res = await apiFetch<{ post: BlogPostRecord }>(
@@ -2577,4 +2694,320 @@ export async function saveAdminCommunitySettings(
   notifyTopicChanged('blog');
   return res;
 }
+
+// ============================================================================
+// Indicador discreto de novidades não lidas no Diário
+// ============================================================================
+const DIARY_LAST_SEEN_KEY = 'fr0ggyart-diary-last-seen-v1';
+let latestDiaryPublishedAt = 0;
+const diaryNewsListeners = new Set<(hasUnread: boolean) => void>();
+
+function readDiaryLastSeen(): number {
+  if (typeof window === 'undefined') return 0;
+  try {
+    const raw = window.localStorage.getItem(DIARY_LAST_SEEN_KEY);
+    const num = Number(raw);
+    return Number.isFinite(num) && num > 0 ? num : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function hasUnreadDiaryNews(): boolean {
+  if (latestDiaryPublishedAt <= 0) return false;
+  return latestDiaryPublishedAt > readDiaryLastSeen();
+}
+
+function emitDiaryNews(): void {
+  const unread = hasUnreadDiaryNews();
+  for (const listener of diaryNewsListeners) {
+    listener(unread);
+  }
+}
+
+export function updateLatestDiaryPublishedAt(ts: number): void {
+  if (!Number.isFinite(ts) || ts <= 0) return;
+  if (ts !== latestDiaryPublishedAt) {
+    latestDiaryPublishedAt = ts;
+    emitDiaryNews();
+  }
+}
+
+export function markDiaryVisited(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const stamp = Math.max(Date.now(), latestDiaryPublishedAt);
+    window.localStorage.setItem(DIARY_LAST_SEEN_KEY, String(stamp));
+  } catch {
+    // Ignora caso localStorage esteja indisponível
+  }
+  emitDiaryNews();
+}
+
+export function subscribeDiaryNewsIndicator(
+  listener: (hasUnread: boolean) => void,
+): () => void {
+  diaryNewsListeners.add(listener);
+  listener(hasUnreadDiaryNews());
+  return () => {
+    diaryNewsListeners.delete(listener);
+  };
+}
+
+// ============================================================================
+// Favoritos / Salvos do visitante (artes e notas do diário)
+// ============================================================================
+let cachedBookmarkSets: {
+  artworkIds: Set<string>;
+  blogIds: Set<string>;
+  loaded: boolean;
+} = {
+  artworkIds: new Set(),
+  blogIds: new Set(),
+  loaded: false,
+};
+
+const bookmarkListeners = new Set<
+  (state: { artworkIds: Set<string>; blogIds: Set<string> }) => void
+>();
+
+function emitBookmarks(): void {
+  const snapshot = {
+    artworkIds: new Set(cachedBookmarkSets.artworkIds),
+    blogIds: new Set(cachedBookmarkSets.blogIds),
+  };
+  for (const listener of bookmarkListeners) {
+    listener(snapshot);
+  }
+}
+
+export function clearCachedBookmarks(): void {
+  cachedBookmarkSets = {
+    artworkIds: new Set(),
+    blogIds: new Set(),
+    loaded: false,
+  };
+  emitBookmarks();
+}
+
+export async function refreshMyBookmarks(): Promise<{
+  artworkIds: string[];
+  blogIds: string[];
+}> {
+  const res = await apiFetch<{ artworkIds: string[]; blogIds: string[] }>(
+    '/api/bookmarks',
+    { cache: 'no-store' },
+  );
+  const artworkIds = Array.isArray(res?.artworkIds) ? res.artworkIds : [];
+  const blogIds = Array.isArray(res?.blogIds) ? res.blogIds : [];
+  cachedBookmarkSets = {
+    artworkIds: new Set(artworkIds),
+    blogIds: new Set(blogIds),
+    loaded: true,
+  };
+  emitBookmarks();
+  return { artworkIds, blogIds };
+}
+
+export function subscribeMyBookmarks(
+  onChange: (state: { artworkIds: Set<string>; blogIds: Set<string> }) => void,
+): () => void {
+  bookmarkListeners.add(onChange);
+  onChange({
+    artworkIds: new Set(cachedBookmarkSets.artworkIds),
+    blogIds: new Set(cachedBookmarkSets.blogIds),
+  });
+  return () => {
+    bookmarkListeners.delete(onChange);
+  };
+}
+
+export async function toggleUserBookmark(
+  targetType: BookmarkTargetType,
+  targetId: string,
+): Promise<{ bookmarked: boolean }> {
+  const res = await apiFetch<{ bookmarked: boolean }>('/api/bookmarks/toggle', {
+    method: 'POST',
+    cache: 'no-store',
+    body: { targetType, targetId },
+  });
+  const set =
+    targetType === 'artwork'
+      ? cachedBookmarkSets.artworkIds
+      : cachedBookmarkSets.blogIds;
+  if (res.bookmarked) {
+    set.add(targetId);
+  } else {
+    set.delete(targetId);
+  }
+  cachedBookmarkSets.loaded = true;
+  if (targetType === 'blog' && cachedPublishedBlogPosts) {
+    cachedPublishedBlogPosts = cachedPublishedBlogPosts.map((item) =>
+      item.id === targetId ? { ...item, bookmarkedByMe: res.bookmarked } : item,
+    );
+  }
+  emitBookmarks();
+  notifyTopicChanged('bookmarks');
+  return res;
+}
+
+// ============================================================================
+// Notificações do visitante (sininho na barra superior)
+// ============================================================================
+export async function fetchMyNotifications(): Promise<{
+  items: VisitorNotificationRecord[];
+  unreadCount: number;
+}> {
+  const res = await apiFetch<{
+    items: VisitorNotificationRecord[];
+    unreadCount: number;
+  }>('/api/notifications', { cache: 'no-store' });
+  return {
+    items: Array.isArray(res?.items) ? res.items : [],
+    unreadCount: Number(res?.unreadCount ?? 0) || 0,
+  };
+}
+
+export async function markNotificationAsRead(id: string): Promise<void> {
+  await apiFetch(`/api/notifications/${encodeURIComponent(id)}/read`, {
+    method: 'POST',
+    cache: 'no-store',
+  });
+  notifyTopicChanged('notifications');
+}
+
+export async function markAllNotificationsAsRead(): Promise<void> {
+  await apiFetch('/api/notifications/read-all', {
+    method: 'POST',
+    cache: 'no-store',
+  });
+  notifyTopicChanged('notifications');
+}
+
+// ============================================================================
+// Caixinha de Perguntas do Artista no Diário (Q&A)
+// ============================================================================
+let cachedPublishedDiaryQuestions: DiaryQuestionRecord[] | null = null;
+
+export function getCachedPublishedDiaryQuestions(): DiaryQuestionRecord[] | null {
+  return cachedPublishedDiaryQuestions;
+}
+
+export function subscribePublishedDiaryQuestions(
+  onData: (items: DiaryQuestionRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  if (cachedPublishedDiaryQuestions) {
+    onData(cachedPublishedDiaryQuestions);
+  }
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: DiaryQuestionRecord[] }>(
+        '/api/diary-questions',
+        { cache: 'no-store' },
+      );
+      if (!active) return;
+      const items = Array.isArray(res?.items) ? res.items : [];
+      cachedPublishedDiaryQuestions = items;
+      onData(items);
+    } catch (error) {
+      if (!active) return;
+      onError?.(
+        error instanceof Error
+          ? error
+          : new Error('Erro ao carregar a caixinha de perguntas.'),
+      );
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('diary_questions', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function submitDiaryQuestion(
+  question: string,
+): Promise<DiaryQuestionRecord> {
+  const res = await apiFetch<{ item: DiaryQuestionRecord }>(
+    '/api/diary-questions',
+    {
+      method: 'POST',
+      cache: 'no-store',
+      body: { question: question.trim().slice(0, FIELD_LIMITS.diaryQuestionMax) },
+    },
+  );
+  notifyTopicChanged('diary_questions');
+  return res.item;
+}
+
+export function subscribeAdminDiaryQuestions(
+  onData: (items: DiaryQuestionRecord[]) => void,
+  onError?: (error: Error) => void,
+): () => void {
+  let active = true;
+
+  const load = async () => {
+    try {
+      const res = await apiFetch<{ items: DiaryQuestionRecord[] }>(
+        '/api/admin/diary-questions',
+        { requireAuth: true, cache: 'no-store' },
+      );
+      if (!active) return;
+      onData(Array.isArray(res?.items) ? res.items : []);
+    } catch (error) {
+      if (!active) return;
+      onError?.(
+        error instanceof Error
+          ? error
+          : new Error('Erro ao carregar perguntas no Estúdio.'),
+      );
+    }
+  };
+
+  void load();
+  const unsubscribe = subscribeTopicChange('diary_questions', () => {
+    void load();
+  });
+
+  return () => {
+    active = false;
+    unsubscribe();
+  };
+}
+
+export async function updateAdminDiaryQuestion(
+  id: string,
+  input: { answer?: string; published?: boolean },
+): Promise<DiaryQuestionRecord> {
+  const res = await apiFetch<{ item: DiaryQuestionRecord }>(
+    `/api/admin/diary-questions/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      requireAuth: true,
+      body: input,
+    },
+  );
+  cachedPublishedDiaryQuestions = null;
+  notifyTopicChanged('diary_questions');
+  return res.item;
+}
+
+export async function deleteAdminDiaryQuestion(id: string): Promise<void> {
+  await apiFetch(`/api/admin/diary-questions/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    requireAuth: true,
+  });
+  cachedPublishedDiaryQuestions = null;
+  notifyTopicChanged('diary_questions');
+}
+
 

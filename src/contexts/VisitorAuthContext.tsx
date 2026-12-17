@@ -9,7 +9,12 @@ import {
 } from 'react';
 import { apiFetch, notifyTopicChanged } from '../lib/apiClient';
 import { prepareVisitorAvatarPayload } from '../lib/mediaStore';
-import type { SignatureStroke, VisitorAccentInk } from '../lib/portfolioData';
+import {
+  clearCachedBookmarks,
+  refreshMyBookmarks,
+  type SignatureStroke,
+  type VisitorAccentInk,
+} from '../lib/portfolioData';
 
 export type VisitorSocialPlatform =
   | 'instagram'
@@ -185,6 +190,15 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refreshUser();
   }, [refreshUser]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (user) {
+      void refreshMyBookmarks().catch(() => {});
+    } else {
+      clearCachedBookmarks();
+    }
+  }, [ready, user]);
 
   const openAuthModal = useCallback(
     (mode?: VisitorAuthModalMode, reason?: string) => {

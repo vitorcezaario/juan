@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useResolvedMediaUrl } from '../lib/mediaStore';
 
 export type VisitorAvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
-export type VisitorAvatarFrame = 'circle' | 'polaroid';
+export type VisitorAvatarFrame = 'circle' | 'sketch';
 
 interface VisitorAvatarProps {
   src?: string | null;
@@ -17,13 +17,13 @@ interface VisitorAvatarProps {
 
 const SIZE_CLASSES: Record<
   VisitorAvatarSize,
-  { box: string; polaroidBox: string; text: string; ringStroke: number }
+  { box: string; sketchBox: string; text: string; ringStroke: number }
 > = {
-  xs: { box: 'h-6 w-6', polaroidBox: 'h-8 w-8 p-0.5', text: 'text-[11px]', ringStroke: 2.2 },
-  sm: { box: 'h-8 w-8', polaroidBox: 'h-10 w-10 p-1', text: 'text-[13px]', ringStroke: 2.0 },
-  md: { box: 'h-10 w-10', polaroidBox: 'h-12 w-12 p-1', text: 'text-[15px]', ringStroke: 1.9 },
-  lg: { box: 'h-16 w-16', polaroidBox: 'h-[86px] w-[82px] px-1.5 pt-1.5 pb-3', text: 'text-2xl', ringStroke: 1.65 },
-  xl: { box: 'h-20 w-20', polaroidBox: 'h-[98px] w-[92px] px-1.5 pt-1.5 pb-3.5', text: 'text-3xl', ringStroke: 1.55 },
+  xs: { box: 'h-6 w-6', sketchBox: 'h-7 w-7', text: 'text-[11px]', ringStroke: 2.2 },
+  sm: { box: 'h-8 w-8', sketchBox: 'h-9 w-9', text: 'text-[13px]', ringStroke: 2.0 },
+  md: { box: 'h-10 w-10', sketchBox: 'h-12 w-12', text: 'text-[15px]', ringStroke: 1.9 },
+  lg: { box: 'h-16 w-16', sketchBox: 'h-[76px] w-[76px]', text: 'text-2xl', ringStroke: 1.75 },
+  xl: { box: 'h-20 w-20', sketchBox: 'h-24 w-24', text: 'text-3xl', ringStroke: 1.7 },
 };
 
 export function VisitorAvatar({
@@ -49,40 +49,12 @@ export function VisitorAvatar({
   const showImage = Boolean(resolvedUrl && !imgFailed);
   const ringStrokeColor = accentRing ? accentColor : 'var(--page-ink)';
 
-  if (frame === 'polaroid') {
+  if (frame === 'sketch') {
     return (
       <span
-        className={`relative inline-flex shrink-0 -rotate-[1.6deg] flex-col items-center justify-start border-[1.7px] border-[var(--page-ink)] bg-[var(--page-surface)] shadow-[3px_3px_0_var(--page-hatch)] select-none ${spec.polaroidBox} ${className}`}
+        className={`relative inline-flex shrink-0 items-center justify-center rounded-[4px_7px_5px_6px/6px_4px_7px_5px] bg-[var(--page-surface-inner)] shadow-[3px_3px_0_var(--page-hatch)] select-none ${spec.sketchBox} ${className}`}
       >
-        {/* Cantoneiras mínimas de álbum de caderno */}
-        <svg
-          viewBox="0 0 14 14"
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-1 -left-1 h-3 w-3 opacity-75"
-          fill="none"
-        >
-          <path
-            d="M 1.5 11.5 L 1.8 2 L 11.5 1.5"
-            stroke={ringStrokeColor}
-            strokeWidth="1.9"
-            strokeLinecap="round"
-          />
-        </svg>
-        <svg
-          viewBox="0 0 14 14"
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-1 -bottom-1 h-3 w-3 rotate-180 opacity-75"
-          fill="none"
-        >
-          <path
-            d="M 1.5 11.5 L 1.8 2 L 11.5 1.5"
-            stroke={ringStrokeColor}
-            strokeWidth="1.9"
-            strokeLinecap="round"
-          />
-        </svg>
-
-        <span className="relative flex aspect-square w-full items-center justify-center overflow-hidden border border-[var(--page-ink)]/30 bg-[var(--page-surface-inner)]">
+        <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-[4px_7px_5px_6px/6px_4px_7px_5px]">
           {showImage && resolvedUrl ? (
             <img
               src={resolvedUrl}
@@ -102,6 +74,33 @@ export function VisitorAvatar({
             </span>
           )}
         </span>
+
+        {/* Borda estilizada desenhada à mão sobre a própria imagem (duplo traço irregular) */}
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[2px] h-[calc(100%+4px)] w-[calc(100%+4px)] overflow-visible"
+          fill="none"
+        >
+          <path
+            d="M 4.5 3.6 C 31 1.9, 68 4.4, 96.2 3.1 C 98.1 33, 95.8 67, 96.7 95.8 C 69 98.1, 32 95.6, 3.6 96.6 C 1.9 68, 4.1 31, 4.5 3.6 Z"
+            stroke="var(--page-ink)"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d="M 6.8 5.4 C 35 4.2, 65 2.4, 94.4 5.2 C 95.9 36, 97.6 66, 94.6 94.2 C 65 95.7, 35 97.4, 5.4 94.5 C 3.8 65, 2.5 34, 6.8 5.4 Z"
+            stroke={ringStrokeColor}
+            strokeOpacity={accentRing ? 0.85 : 0.45}
+            strokeWidth={spec.ringStroke}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            vectorEffect="non-scaling-stroke"
+          />
+        </svg>
       </span>
     );
   }

@@ -777,7 +777,7 @@ function VisitorAuthModal({
               </>
             ) : (
               <>
-                {/* Retrato polaroid + upload */}
+                {/* Foto de perfil + upload */}
                 <div className="flex flex-wrap items-center gap-5 pt-1">
                   <TactilePaperTilt maxTilt={3.5} className="shrink-0">
                     <VisitorAvatar
@@ -785,7 +785,7 @@ function VisitorAuthModal({
                       name={displayName || user?.displayName}
                       username={user?.username}
                       size="xl"
-                      frame="polaroid"
+                      frame="sketch"
                       accentRing
                       accentColor={getVisitorInkColor(accentInk)}
                     />

@@ -8,6 +8,7 @@ import { SiteFooter } from './components/SiteFooter';
 import { SiteNav, type PageRoute } from './components/SiteNav';
 import { ThemeMenu, type SiteTheme } from './components/ThemeMenu';
 import { VisitorAccountMenu } from './components/VisitorAccountMenu';
+import { VisitorNotificationsBell } from './components/VisitorNotificationsBell';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AdminAuthProvider } from './contexts/AdminAuthContext';
 import {
@@ -91,7 +92,7 @@ const ROUTE_SEO: Record<
 };
 
 type AppView =
-  | { kind: 'page'; route: PageRoute }
+  | { kind: 'page'; route: PageRoute; search?: string }
   | { kind: 'diary-entry'; slug: string }
   | { kind: 'profile'; username: string };
 
@@ -113,8 +114,10 @@ function upsertMetaTag(
   el.setAttribute('content', content);
 }
 
-function parseAppView(pathname: string): AppView | null {
-  const normalized = pathname.replace(/\/+$/, '') || '/';
+function parseAppView(rawUrl: string): AppView | null {
+  const [pathnamePart, searchPart = ''] = rawUrl.split('?');
+  const normalized = pathnamePart.replace(/\/+$/, '') || '/';
+  const search = searchPart ? `?${searchPart}` : '';
   if (
     normalized === '/' ||
     normalized === '/fotos' ||
@@ -123,7 +126,13 @@ function parseAppView(pathname: string): AppView | null {
     normalized === '/recados' ||
     normalized === '/sobre'
   ) {
-    return { kind: 'page', route: normalized };
+    return {
+      kind: 'page',
+      route: normalized,
+      ...((normalized === '/diario' || normalized === '/') && search
+        ? { search }
+        : {}),
+    };
   }
 
   const diaryMatch = DIARY_ENTRY_PATH_RE.exec(normalized);
@@ -150,7 +159,7 @@ function resolveAppView(pathname: string): AppView {
 function getAppViewPath(view: AppView): string {
   if (view.kind === 'diary-entry') return `/diario/${view.slug}`;
   if (view.kind === 'profile') return `/@${view.username}`;
-  return view.route;
+  return `${view.route}${view.search ?? ''}`;
 }
 
 function getAppViewNavRoute(view: AppView): PageRoute | null {
@@ -195,7 +204,7 @@ function AppShell() {
   const prefersReducedMotion = useReducedMotion();
   const { shouldReduceEffects } = useEffectsPreference();
   const [currentView, setCurrentView] = useState<AppView>(() =>
-    resolveAppView(window.location.pathname),
+    resolveAppView(`${window.location.pathname}${window.location.search}`),
   );
   const [isStudioOpen, setIsStudioOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -283,7 +292,8 @@ function AppShell() {
     const nextView = resolveAppView(rawPath);
     const nextPath = getAppViewPath(nextView);
     setIsStudioOpen(false);
-    if (window.location.pathname !== nextPath) {
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== nextPath) {
       window.history.pushState(null, '', nextPath);
     }
     setCurrentView(nextView);
@@ -303,7 +313,9 @@ function AppShell() {
         window.history.replaceState(null, '', '/');
       }
       setIsStudioOpen(false);
-      setCurrentView(resolveAppView(window.location.pathname));
+      setCurrentView(
+        resolveAppView(`${window.location.pathname}${window.location.search}`),
+      );
     };
 
     const handleCustomNavigate = (event: Event) => {
@@ -375,9 +387,10 @@ function AppShell() {
         />
       )}
 
-      {/* Acesso discreto à conta de visitante e seletor de cor/tinta no canto superior direito */}
+      {/* Acesso discreto à conta de visitante, sininho de notificações e seletor de cor/tinta */}
       {!isLoading && (
         <div className="absolute top-2 right-3 z-30 flex items-center gap-1.5 sm:fixed sm:top-11 sm:right-10 sm:gap-2 md:top-12 md:right-11">
+          {!isStudioOpen && <VisitorNotificationsBell />}
           {!isStudioOpen && <VisitorAccountMenu />}
           <ThemeMenu theme={theme} onChange={setTheme} placement="corner" />
         </div>
@@ -457,7 +470,15 @@ function AppShell() {
                   onOpenAdmin={handleOpenStudio}
                 />
               ) : currentView.route === '/diario' ? (
-                <DiarioPage onOpenAdmin={handleOpenStudio} />
+                <DiarioPage
+                  initialSection={
+                    new URLSearchParams(currentView.search ?? '').get('aba') ===
+                    'caixinha'
+                      ? 'caixinha'
+                      : 'notas'
+                  }
+                  onOpenAdmin={handleOpenStudio}
+                />
               ) : currentView.route === '/recomendacoes' ? (
                 <RecomendacoesPage />
               ) : currentView.route === '/recados' ? (

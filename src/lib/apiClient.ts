@@ -6,6 +6,9 @@ type CollectionTopic =
   | 'guestbook'
   | 'comments'
   | 'blog'
+  | 'bookmarks'
+  | 'notifications'
+  | 'diary_questions'
   | 'about';
 
 let memoryAdminToken: string | null = null;
@@ -86,6 +89,9 @@ export async function apiFetch<T>(
     path.startsWith('/api/users/') ||
     path.startsWith('/api/comments') ||
     path.startsWith('/api/blog') ||
+    path.startsWith('/api/bookmarks') ||
+    path.startsWith('/api/notifications') ||
+    path.startsWith('/api/diary-questions') ||
     (path === '/api/guestbook' && method === 'POST');
 
   if (memoryAdminToken && (!isVisitorEndpoint || requireAuth)) {

@@ -32,6 +32,10 @@ const VISITOR_AVATAR_RATE_WINDOW_MS = 15 * 60 * 1000;
 const VISITOR_AVATAR_RATE_MAX = 12;
 const VISITOR_LIKE_RATE_WINDOW_MS = 5 * 60 * 1000;
 const VISITOR_LIKE_RATE_MAX = 60;
+const VISITOR_QUESTION_RATE_WINDOW_MS = 30 * 60 * 1000;
+const VISITOR_QUESTION_RATE_MAX = 6;
+const VISITOR_BOOKMARK_RATE_WINDOW_MS = 5 * 60 * 1000;
+const VISITOR_BOOKMARK_RATE_MAX = 60;
 
 // Hash fixo usado para equalizar tempo de resposta quando o usuário não existe
 const DUMMY_PASSWORD_HASH =
@@ -307,6 +311,22 @@ export async function checkVisitorLikeRateLimit(req: Request, userId: string) {
     hashRateKey('ulike', `${userId}:${getClientIp(req)}`),
     VISITOR_LIKE_RATE_WINDOW_MS,
     VISITOR_LIKE_RATE_MAX,
+  );
+}
+
+export async function checkVisitorQuestionRateLimit(req: Request, userId: string) {
+  return consumeRateLimit(
+    hashRateKey('uquestion', `${userId}:${getClientIp(req)}`),
+    VISITOR_QUESTION_RATE_WINDOW_MS,
+    VISITOR_QUESTION_RATE_MAX,
+  );
+}
+
+export async function checkVisitorBookmarkRateLimit(req: Request, userId: string) {
+  return consumeRateLimit(
+    hashRateKey('ubookmark', `${userId}:${getClientIp(req)}`),
+    VISITOR_BOOKMARK_RATE_WINDOW_MS,
+    VISITOR_BOOKMARK_RATE_MAX,
   );
 }
 

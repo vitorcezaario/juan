@@ -57,6 +57,12 @@ export const SERVER_LIMITS = {
   blogBodyMax: 8000,
   blogMoodMax: 60,
   blogListeningMax: 100,
+  blogMaxTags: 5,
+  blogTagMax: 24,
+  blogMaxGallery: 6,
+  diaryQuestionMin: 4,
+  diaryQuestionMax: 360,
+  diaryAnswerMax: 2000,
 } as const;
 
 const VALID_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -763,6 +769,14 @@ export function validateAuthorUsernameSetting(raw: unknown): string | null {
   return cleaned;
 }
 
+export interface SanitizedBlogGalleryImage {
+  url: string;
+  storagePath: string;
+  width: number;
+  height: number;
+  caption: string;
+}
+
 export interface SanitizedBlogPostInput {
   title: string;
   body: string;
@@ -772,9 +786,63 @@ export interface SanitizedBlogPostInput {
   storagePath: string;
   width: number;
   height: number;
+  tags: string[];
+  gallery: SanitizedBlogGalleryImage[];
+  previewTrack: SanitizedPreviewTrack | null;
   variant: 'a' | 'b' | 'c' | 'd';
   pinned: boolean;
   published: boolean;
+}
+
+export function sanitizeBlogTags(raw: unknown): string[] {
+  const rawList: string[] = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,;\n]+/)
+      : [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    if (out.length >= SERVER_LIMITS.blogMaxTags) break;
+    const cleaned = stripUnsafeControlChars(item, false)
+      .replace(/^#+/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9à-ÿ _-]/gi, '')
+      .replace(/\s+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, SERVER_LIMITS.blogTagMax);
+    if (cleaned.length < 2 || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+export function sanitizeBlogGallery(raw: unknown): SanitizedBlogGalleryImage[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SanitizedBlogGalleryImage[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= SERVER_LIMITS.blogMaxGallery) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const rawUrl = typeof rec.url === 'string' ? rec.url : rec.imageUrl;
+    const url = validateImageUrl(rawUrl);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    out.push({
+      url,
+      storagePath: clampString(rec.storagePath, SERVER_LIMITS.storagePath),
+      width: clampDimension(rec.width),
+      height: clampDimension(rec.height),
+      caption: stripUnsafeControlChars(
+        typeof rec.caption === 'string' ? rec.caption : '',
+        false,
+      ).slice(0, SERVER_LIMITS.caption),
+    });
+  }
+  return out;
 }
 
 export function generateBlogSlugBase(title: string): string {
@@ -829,6 +897,10 @@ export function validateBlogPostPayload(
     false,
   ).slice(0, SERVER_LIMITS.blogListeningMax);
 
+  const tags = sanitizeBlogTags(rec.tags);
+  let gallery = sanitizeBlogGallery(rec.gallery);
+  const previewTrack = sanitizePreviewTrack(rec.previewTrack);
+
   let imageUrl = '';
   if (typeof rec.imageUrl === 'string' && rec.imageUrl.trim()) {
     const validated = validateImageUrl(rec.imageUrl);
@@ -838,9 +910,27 @@ export function validateBlogPostPayload(
     imageUrl = validated;
   }
 
-  const storagePath = imageUrl
+  let storagePath = imageUrl
     ? clampString(rec.storagePath, SERVER_LIMITS.storagePath)
     : '';
+  let width = imageUrl ? clampDimension(rec.width) : 0;
+  let height = imageUrl ? clampDimension(rec.height) : 0;
+
+  if (gallery.length > 0) {
+    if (!imageUrl) {
+      imageUrl = gallery[0].url;
+      storagePath = gallery[0].storagePath;
+      width = gallery[0].width;
+      height = gallery[0].height;
+    } else if (!gallery.some((img) => img.url === imageUrl)) {
+      gallery = [
+        { url: imageUrl, storagePath, width, height, caption: '' },
+        ...gallery,
+      ].slice(0, SERVER_LIMITS.blogMaxGallery);
+    }
+  } else if (imageUrl) {
+    gallery = [{ url: imageUrl, storagePath, width, height, caption: '' }];
+  }
 
   return {
     ok: true,
@@ -851,13 +941,50 @@ export function validateBlogPostPayload(
       listeningTo,
       imageUrl,
       storagePath,
-      width: imageUrl ? clampDimension(rec.width) : 0,
-      height: imageUrl ? clampDimension(rec.height) : 0,
+      width,
+      height,
+      tags,
+      gallery,
+      previewTrack,
       variant: sanitizeVariant(rec.variant),
       pinned: Boolean(rec.pinned),
       published: rec.published === undefined ? true : Boolean(rec.published),
     },
   };
+}
+
+export type BookmarkTargetType = 'artwork' | 'blog';
+
+export function isValidBookmarkTargetType(
+  value: unknown,
+): value is BookmarkTargetType {
+  return value === 'artwork' || value === 'blog';
+}
+
+export function validateDiaryQuestionBody(
+  raw: unknown,
+): { ok: true; question: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: 'Escreva uma pergunta antes de enviar.' };
+  }
+  const cleaned = stripUnsafeControlChars(raw, true).slice(
+    0,
+    SERVER_LIMITS.diaryQuestionMax,
+  );
+  if (cleaned.length < SERVER_LIMITS.diaryQuestionMin) {
+    return {
+      ok: false,
+      error: 'Escreva uma pergunta um pouquinho maior para o artista.',
+    };
+  }
+  return { ok: true, question: cleaned };
+}
+
+export function sanitizeDiaryAnswerBody(raw: unknown): string {
+  return stripUnsafeControlChars(typeof raw === 'string' ? raw : '', true).slice(
+    0,
+    SERVER_LIMITS.diaryAnswerMax,
+  );
 }
 
 function normalizeSocialUrl(

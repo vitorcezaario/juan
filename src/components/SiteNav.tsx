@@ -1,6 +1,7 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import { SketchDivider } from './SketchPrimitives';
+import { subscribeDiaryNewsIndicator } from '../lib/portfolioData';
 
 export type PageRoute =
   | '/'
@@ -26,6 +27,11 @@ const NAV_ITEMS: { route: PageRoute; label: string }[] = [
 
 export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
   const prefersReducedMotion = useReducedMotion();
+  const [hasUnreadDiary, setHasUnreadDiary] = useState(false);
+
+  useEffect(() => {
+    return subscribeDiaryNewsIndicator(setHasUnreadDiary);
+  }, []);
 
   return (
     <div className="flex w-full flex-col items-center">
@@ -67,8 +73,26 @@ export function SiteNav({ currentRoute, onNavigate }: SiteNavProps) {
                     : 'text-[var(--page-ink-soft)] opacity-60 hover:-rotate-1 hover:text-[var(--page-ink)] hover:opacity-100'
                 }`}
               >
-                <span className="sketch-boil-target relative z-10">
-                  {item.label}
+                <span className="sketch-boil-target relative z-10 inline-flex items-start gap-1">
+                  <span>{item.label}</span>
+                  {item.route === '/diario' && hasUnreadDiary && !isActive && (
+                    <span
+                      title="Novas notas no diário"
+                      className="relative -mt-0.5 inline-flex shrink-0 items-center"
+                    >
+                      <svg
+                        viewBox="0 0 10 10"
+                        aria-hidden="true"
+                        className="h-2.5 w-2.5 overflow-visible"
+                      >
+                        <path
+                          d="M 5.2 1.4 C 7.4 1.2, 8.9 3.0, 8.6 5.2 C 8.3 7.4, 6.6 8.8, 4.5 8.5 C 2.3 8.2, 1.1 6.5, 1.4 4.4 C 1.7 2.4, 3.2 1.5, 5.2 1.4 Z"
+                          fill="var(--page-accent)"
+                        />
+                      </svg>
+                      <span className="sr-only">(novidades não lidas)</span>
+                    </span>
+                  )}
                 </span>
 
                 {isActive && (

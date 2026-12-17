@@ -241,6 +241,9 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     variant TEXT NOT NULL DEFAULT 'a',
     pinned INTEGER NOT NULL DEFAULT 0,
     published INTEGER NOT NULL DEFAULT 1,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    gallery_json TEXT NOT NULL DEFAULT '[]',
+    preview_track_json TEXT NOT NULL DEFAULT '',
     created_at BIGINT NOT NULL,
     updated_at BIGINT NOT NULL
   )`,
@@ -253,6 +256,46 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (post_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_blog_post_likes_post ON blog_post_likes (post_id)`,
+  `CREATE TABLE IF NOT EXISTS user_bookmarks (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    UNIQUE (user_id, target_type, target_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_bookmarks_user ON user_bookmarks (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_user_bookmarks_target ON user_bookmarks (target_type, target_id)`,
+  `CREATE TABLE IF NOT EXISTS user_notifications (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    actor_username TEXT NOT NULL DEFAULT '',
+    actor_display_name TEXT NOT NULL DEFAULT '',
+    actor_avatar_url TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL DEFAULT '',
+    target_slug TEXT NOT NULL DEFAULT '',
+    target_label TEXT NOT NULL DEFAULT '',
+    excerpt TEXT NOT NULL DEFAULT '',
+    read_at BIGINT NOT NULL DEFAULT 0,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notifications_user ON user_notifications (user_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_user_notifications_unread ON user_notifications (user_id, read_at)`,
+  `CREATE TABLE IF NOT EXISTS diary_questions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    author_username TEXT NOT NULL,
+    author_display_name TEXT NOT NULL DEFAULT '',
+    author_avatar_url TEXT NOT NULL DEFAULT '',
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL DEFAULT '',
+    published INTEGER NOT NULL DEFAULT 0,
+    answered_at BIGINT NOT NULL DEFAULT 0,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_diary_questions_pub ON diary_questions (published, answered_at DESC, created_at DESC)`,
 ];
 
 const PG_SAFE_MIGRATIONS: readonly string[] = [
@@ -275,6 +318,9 @@ const PG_SAFE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE item_comments ADD COLUMN IF NOT EXISTS parent_id TEXT NOT NULL DEFAULT ''`,
   `CREATE INDEX IF NOT EXISTS idx_item_comments_parent ON item_comments (parent_id)`,
   `ALTER TABLE fr0ggy_site_settings ADD COLUMN IF NOT EXISTS author_username TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS gallery_json TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS preview_track_json TEXT NOT NULL DEFAULT ''`,
 ];
 
 const SQLITE_SESSION_COLUMNS: ReadonlyArray<{ name: string; ddl: string }> = [
@@ -379,6 +425,24 @@ const SQLITE_SITE_SETTINGS_COLUMNS: ReadonlyArray<{
   {
     name: 'author_username',
     ddl: `ALTER TABLE fr0ggy_site_settings ADD COLUMN author_username TEXT NOT NULL DEFAULT ''`,
+  },
+];
+
+const SQLITE_BLOG_POST_COLUMNS: ReadonlyArray<{
+  name: string;
+  ddl: string;
+}> = [
+  {
+    name: 'tags_json',
+    ddl: `ALTER TABLE blog_posts ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'`,
+  },
+  {
+    name: 'gallery_json',
+    ddl: `ALTER TABLE blog_posts ADD COLUMN gallery_json TEXT NOT NULL DEFAULT '[]'`,
+  },
+  {
+    name: 'preview_track_json',
+    ddl: `ALTER TABLE blog_posts ADD COLUMN preview_track_json TEXT NOT NULL DEFAULT ''`,
   },
 ];
 
@@ -705,6 +769,17 @@ export function getDb(): Promise<SqlDatabase> {
           );
           for (const col of SQLITE_SITE_SETTINGS_COLUMNS) {
             if (!settingsColNames.has(col.name)) {
+              await adapter.execute(col.ddl);
+            }
+          }
+          const existingBlogCols = await adapter.query<{ name: string }>(
+            'PRAGMA table_info(blog_posts)',
+          );
+          const blogColNames = new Set(
+            existingBlogCols.map((c) => String(c.name)),
+          );
+          for (const col of SQLITE_BLOG_POST_COLUMNS) {
+            if (!blogColNames.has(col.name)) {
               await adapter.execute(col.ddl);
             }
           }
