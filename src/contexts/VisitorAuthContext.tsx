@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -11,6 +12,7 @@ import { apiFetch, notifyTopicChanged } from '../lib/apiClient';
 import { prepareVisitorAvatarPayload } from '../lib/mediaStore';
 import {
   clearCachedBookmarks,
+  invalidateArtworksLikeState,
   refreshMyBookmarks,
   type SignatureStroke,
   type VisitorAccentInk,
@@ -191,13 +193,23 @@ export function VisitorAuthProvider({ children }: { children: ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
+  const lastVisitorIdRef = useRef<string | null | undefined>(undefined);
+
   useEffect(() => {
     if (!ready) return;
+    const currentId = user?.id ?? null;
     if (user) {
       void refreshMyBookmarks().catch(() => {});
     } else {
       clearCachedBookmarks();
     }
+    if (
+      lastVisitorIdRef.current !== undefined &&
+      lastVisitorIdRef.current !== currentId
+    ) {
+      invalidateArtworksLikeState();
+    }
+    lastVisitorIdRef.current = currentId;
   }, [ready, user]);
 
   const openAuthModal = useCallback(

@@ -462,7 +462,18 @@ function safeJsonParsePreviewTrack(raw: unknown): SanitizedPreviewTrack | null {
   }
 }
 
-function mapArtworkRow(row: Record<string, unknown>) {
+const WEEKLY_LIKES_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface ArtworkLikeExtras {
+  likeCount?: number;
+  weeklyLikeCount?: number;
+  likedByMe?: boolean;
+}
+
+function mapArtworkRow(
+  row: Record<string, unknown>,
+  extras?: ArtworkLikeExtras,
+) {
   return {
     id: String(row.id),
     title: String(row.title ?? ''),
@@ -476,7 +487,44 @@ function mapArtworkRow(row: Record<string, unknown>) {
     published: toBool(row.published),
     createdAt: Number(row.created_at ?? 0),
     updatedAt: Number(row.updated_at ?? 0),
+    likeCount: extras?.likeCount ?? 0,
+    weeklyLikeCount: extras?.weeklyLikeCount ?? 0,
+    likedByMe: Boolean(extras?.likedByMe),
   };
+}
+
+async function loadArtworkLikeStats(
+  db: Awaited<ReturnType<typeof getDb>>,
+  visitorUserId?: string,
+) {
+  const weekCutoff = Date.now() - WEEKLY_LIKES_WINDOW_MS;
+  const [totalRows, weeklyRows, myLikeRows] = await Promise.all([
+    db.query<{ artwork_id: string; cnt: number }>(
+      'SELECT artwork_id, COUNT(*) AS cnt FROM artwork_likes GROUP BY artwork_id',
+    ),
+    db.query<{ artwork_id: string; cnt: number }>(
+      'SELECT artwork_id, COUNT(*) AS cnt FROM artwork_likes WHERE created_at >= $1 GROUP BY artwork_id',
+      [weekCutoff],
+    ),
+    visitorUserId
+      ? db.query<{ artwork_id: string }>(
+          'SELECT artwork_id FROM artwork_likes WHERE user_id = $1',
+          [visitorUserId],
+        )
+      : Promise.resolve([]),
+  ]);
+
+  const totalMap = new Map<string, number>();
+  for (const row of totalRows) {
+    totalMap.set(String(row.artwork_id), Number(row.cnt ?? 0) || 0);
+  }
+  const weeklyMap = new Map<string, number>();
+  for (const row of weeklyRows) {
+    weeklyMap.set(String(row.artwork_id), Number(row.cnt ?? 0) || 0);
+  }
+  const myLikes = new Set(myLikeRows.map((row) => String(row.artwork_id)));
+
+  return { totalMap, weeklyMap, myLikes };
 }
 
 function mapPhotoRow(row: Record<string, unknown>) {
@@ -793,8 +841,10 @@ export function createApiRouter(): Router {
   router.get('/bootstrap', async (req, res) => {
     try {
       const db = await getDb();
+      const visitorSession = await resolveVisitorSession(req);
       const [
         artworkRows,
+        artworkLikes,
         photoRows,
         recRows,
         listeningRow,
@@ -806,6 +856,7 @@ export function createApiRouter(): Router {
         db.query(
           'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
         ),
+        loadArtworkLikeStats(db, visitorSession?.user.id),
         db.query(
           'SELECT * FROM photos WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
         ),
@@ -850,9 +901,20 @@ export function createApiRouter(): Router {
         }
       }
 
-      setPublicListCache(req, res);
+      if (visitorSession) {
+        res.setHeader('Cache-Control', 'private, no-store');
+      } else {
+        setPublicListCache(req, res);
+      }
       res.json({
-        artworks: artworkRows.map(mapArtworkRow),
+        artworks: artworkRows.map((row) => {
+          const id = String(row.id);
+          return mapArtworkRow(row, {
+            likeCount: artworkLikes.totalMap.get(id) ?? 0,
+            weeklyLikeCount: artworkLikes.weeklyMap.get(id) ?? 0,
+            likedByMe: artworkLikes.myLikes.has(id),
+          });
+        }),
         photos: photoRows.map(mapPhotoRow),
         recommendations: recRows.map(mapRecommendationRow),
         listening: {
@@ -1502,24 +1564,134 @@ export function createApiRouter(): Router {
   router.get('/artworks', async (req, res) => {
     try {
       const db = await getDb();
-      const rows = await db.query(
-        'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
-      );
-      setPublicListCache(req, res);
-      res.json({ items: rows.map(mapArtworkRow) });
+      const visitorSession = await resolveVisitorSession(req);
+      const [rows, likes] = await Promise.all([
+        db.query(
+          'SELECT * FROM artworks WHERE published = 1 ORDER BY sort_order ASC, created_at ASC',
+        ),
+        loadArtworkLikeStats(db, visitorSession?.user.id),
+      ]);
+      if (visitorSession) {
+        res.setHeader('Cache-Control', 'private, no-store');
+      } else {
+        setPublicListCache(req, res);
+      }
+      res.json({
+        items: rows.map((row) => {
+          const id = String(row.id);
+          return mapArtworkRow(row, {
+            likeCount: likes.totalMap.get(id) ?? 0,
+            weeklyLikeCount: likes.weeklyMap.get(id) ?? 0,
+            likedByMe: likes.myLikes.has(id),
+          });
+        }),
+      });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar artes.' });
+    }
+  });
+
+  router.post('/artworks/:id/like', async (req, res) => {
+    try {
+      const artworkId = String(req.params.id ?? '').trim();
+      if (!isValidId(artworkId)) {
+        res.status(400).json({ error: 'ID de arte inválido.' });
+        return;
+      }
+
+      const session = await resolveVisitorSession(req);
+      if (!session) {
+        res.status(401).json({
+          error: 'Entre ou crie uma conta rápida para curtir as artes do mural.',
+          authRequired: true,
+        });
+        return;
+      }
+
+      const rate = await checkVisitorLikeRateLimit(req, session.user.id);
+      if (!rate.allowed) {
+        res.setHeader('Retry-After', String(rate.retryAfterSeconds));
+        res.status(429).json({
+          error: 'Muitas ações seguidas. Aguarde um instante e tente novamente.',
+        });
+        return;
+      }
+
+      const db = await getDb();
+      const artwork = await db.queryOne<{ id: string }>(
+        'SELECT id FROM artworks WHERE id = $1 AND published = 1',
+        [artworkId],
+      );
+      if (!artwork) {
+        res.status(404).json({ error: 'Arte não encontrada.' });
+        return;
+      }
+
+      const existing = await db.queryOne<{ artwork_id: string }>(
+        'SELECT artwork_id FROM artwork_likes WHERE artwork_id = $1 AND user_id = $2',
+        [artworkId, session.user.id],
+      );
+
+      let liked = false;
+      if (existing) {
+        await db.execute(
+          'DELETE FROM artwork_likes WHERE artwork_id = $1 AND user_id = $2',
+          [artworkId, session.user.id],
+        );
+        liked = false;
+      } else {
+        await db.execute(
+          'INSERT INTO artwork_likes (artwork_id, user_id, created_at) VALUES ($1, $2, $3)',
+          [artworkId, session.user.id, Date.now()],
+        );
+        liked = true;
+      }
+
+      const weekCutoff = Date.now() - WEEKLY_LIKES_WINDOW_MS;
+      const [totalRow, weeklyRow] = await Promise.all([
+        db.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM artwork_likes WHERE artwork_id = $1',
+          [artworkId],
+        ),
+        db.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM artwork_likes WHERE artwork_id = $1 AND created_at >= $2',
+          [artworkId, weekCutoff],
+        ),
+      ]);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        liked,
+        likeCount: Number(totalRow?.cnt ?? 0) || 0,
+        weeklyLikeCount: Number(weeklyRow?.cnt ?? 0) || 0,
+      });
+    } catch (error) {
+      sendServerError(
+        res,
+        'api/artworks/like',
+        'Não foi possível atualizar sua curtida agora.',
+        error,
+      );
     }
   });
 
   router.get('/admin/artworks', requireAdminAuth, async (_req, res) => {
     try {
       const db = await getDb();
-      const rows = await db.query(
-        'SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC',
-      );
+      const [rows, likes] = await Promise.all([
+        db.query('SELECT * FROM artworks ORDER BY sort_order ASC, created_at ASC'),
+        loadArtworkLikeStats(db),
+      ]);
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ items: rows.map(mapArtworkRow) });
+      res.json({
+        items: rows.map((row) => {
+          const id = String(row.id);
+          return mapArtworkRow(row, {
+            likeCount: likes.totalMap.get(id) ?? 0,
+            weeklyLikeCount: likes.weeklyMap.get(id) ?? 0,
+          });
+        }),
+      });
     } catch {
       res.status(500).json({ error: 'Erro ao carregar artes no painel.' });
     }
@@ -1669,6 +1841,15 @@ export function createApiRouter(): Router {
         res.status(404).json({ error: 'Arte não encontrada.' });
         return;
       }
+      await db
+        .execute('DELETE FROM artwork_likes WHERE artwork_id = $1', [id])
+        .catch(() => undefined);
+      await db
+        .execute(
+          "DELETE FROM user_bookmarks WHERE target_type = 'artwork' AND target_id = $1",
+          [id],
+        )
+        .catch(() => undefined);
       await recordSecurityEvent(
         'item_deleted',
         summarizeDeviceFromRequest(req),
@@ -4841,7 +5022,7 @@ export function createApiRouter(): Router {
         getSiteAuthorUsername(),
       ]);
 
-      const artworks = artworkRows.map(mapArtworkRow);
+      const artworks = artworkRows.map((row) => mapArtworkRow(row));
       const photos = photoRows.map(mapPhotoRow);
       const recommendations = recRows.map(mapRecommendationRow);
       const blogPosts = blogRows.map((row) => mapBlogPostRow(row));

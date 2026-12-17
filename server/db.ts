@@ -256,6 +256,14 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (post_id, user_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_blog_post_likes_post ON blog_post_likes (post_id)`,
+  `CREATE TABLE IF NOT EXISTS artwork_likes (
+    artwork_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (artwork_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_artwork_likes_artwork_created ON artwork_likes (artwork_id, created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_artwork_likes_created ON artwork_likes (created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS user_bookmarks (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,

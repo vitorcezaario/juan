@@ -125,6 +125,9 @@ export interface ArtworkRecord {
   published: boolean;
   createdAt?: number;
   updatedAt?: number;
+  likeCount?: number;
+  weeklyLikeCount?: number;
+  likedByMe?: boolean;
 }
 
 export interface PhotoRecord {
@@ -1242,6 +1245,38 @@ export async function deleteArtwork(item: ArtworkRecord): Promise<void> {
     requireAuth: true,
   });
   await deleteStoredImageIfPresent(item.storagePath);
+  invalidatePublicTopicCache('artworks');
+}
+
+export async function toggleArtworkLike(
+  artworkId: string,
+): Promise<{ liked: boolean; likeCount: number; weeklyLikeCount: number }> {
+  const res = await apiFetch<{
+    liked: boolean;
+    likeCount: number;
+    weeklyLikeCount: number;
+  }>(`/api/artworks/${encodeURIComponent(artworkId)}/like`, {
+    method: 'POST',
+    cache: 'no-store',
+  });
+  if (publicCache.artworks) {
+    publicCache.artworks = publicCache.artworks.map((item) =>
+      item.id === artworkId
+        ? {
+            ...item,
+            likedByMe: res.liked,
+            likeCount: res.likeCount,
+            weeklyLikeCount: res.weeklyLikeCount,
+          }
+        : item,
+    );
+    persistSessionCache();
+    notifyCacheHydrated('artworks');
+  }
+  return res;
+}
+
+export function invalidateArtworksLikeState(): void {
   invalidatePublicTopicCache('artworks');
 }
 

@@ -4,6 +4,7 @@ import { Bookmark } from 'lucide-react';
 import {
   SketchArrow,
   SketchBox,
+  SketchDivider,
   SketchPaginationDots,
   type SketchVariant,
 } from '../components/SketchPrimitives';
@@ -26,6 +27,7 @@ import {
   subscribeCommentCounts,
   subscribeMyBookmarks,
   subscribePublishedArtworks,
+  toggleArtworkLike,
   toggleUserBookmark,
   type ArtworkRecord,
   type CommentCountsMap,
@@ -40,6 +42,9 @@ export interface MuralSlot {
   width?: number;
   height?: number;
   createdAt?: number;
+  likeCount?: number;
+  weeklyLikeCount?: number;
+  likedByMe?: boolean;
 }
 
 interface ArtesPageProps {
@@ -172,6 +177,8 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
     new Set(),
   );
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
+  const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
+  const [likeError, setLikeError] = useState<string | null>(null);
   const touchStartXRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const muralTopRef = useRef<HTMLDivElement | null>(null);
@@ -240,8 +247,48 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
       width: art.width,
       height: art.height,
       createdAt: art.createdAt,
+      likeCount: art.likeCount ?? 0,
+      weeklyLikeCount: art.weeklyLikeCount ?? 0,
+      likedByMe: Boolean(art.likedByMe),
     }));
   }, [artworks, hasLoaded]);
+
+  const weeklyHighlightState = useMemo(() => {
+    if (artworks.length === 0) {
+      return {
+        mode: 'empty' as const,
+        items: [] as Array<{ artwork: ArtworkRecord; index: number }>,
+      };
+    }
+
+    const indexed = artworks.map((artwork, index) => ({ artwork, index }));
+    const withWeekly = indexed.filter(
+      ({ artwork }) => (artwork.weeklyLikeCount ?? 0) > 0,
+    );
+    if (withWeekly.length > 0) {
+      withWeekly.sort(
+        (a, b) =>
+          (b.artwork.weeklyLikeCount ?? 0) - (a.artwork.weeklyLikeCount ?? 0) ||
+          (b.artwork.likeCount ?? 0) - (a.artwork.likeCount ?? 0) ||
+          a.index - b.index,
+      );
+      return { mode: 'weekly' as const, items: withWeekly.slice(0, 3) };
+    }
+
+    const withAllTime = indexed.filter(
+      ({ artwork }) => (artwork.likeCount ?? 0) > 0,
+    );
+    if (withAllTime.length > 0) {
+      withAllTime.sort(
+        (a, b) =>
+          (b.artwork.likeCount ?? 0) - (a.artwork.likeCount ?? 0) ||
+          a.index - b.index,
+      );
+      return { mode: 'allTime' as const, items: withAllTime.slice(0, 3) };
+    }
+
+    return { mode: 'starter' as const, items: indexed.slice(0, 3) };
+  }, [artworks]);
 
   const hasPublishedArtworks = artworks.length > 0;
   const total = slots.length;
@@ -382,8 +429,70 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
   const activeCommentCount = hasPublishedArtworks
     ? commentCounts.artwork[activeSlot.id] ?? 0
     : 0;
+  const activeLikeCount = hasPublishedArtworks ? activeSlot.likeCount ?? 0 : 0;
+  const isActiveArtworkLiked =
+    hasPublishedArtworks && isSignedIn && Boolean(activeSlot.likedByMe);
   const isActiveArtworkSaved =
     hasPublishedArtworks && isSignedIn && savedArtworkIds.has(activeSlot.id);
+
+  const handleToggleArtworkLike = useCallback(
+    async (artworkId: string) => {
+      if (!hasPublishedArtworks || likingIds[artworkId]) return;
+      if (!isSignedIn) {
+        openAuthModal(
+          'login',
+          'Entre ou crie uma conta rápida para curtir as artes do mural.',
+        );
+        return;
+      }
+
+      const target = artworks.find((item) => item.id === artworkId);
+      if (!target) return;
+
+      setLikeError(null);
+      const prevLiked = Boolean(target.likedByMe);
+      const prevTotal = target.likeCount ?? 0;
+      const prevWeekly = target.weeklyLikeCount ?? 0;
+      const nextLiked = !prevLiked;
+      const delta = nextLiked ? 1 : -1;
+
+      const applyLocal = (
+        liked: boolean,
+        likeCount: number,
+        weeklyLikeCount: number,
+      ) => {
+        setArtworks((prev) =>
+          prev.map((item) =>
+            item.id === artworkId
+              ? { ...item, likedByMe: liked, likeCount, weeklyLikeCount }
+              : item,
+          ),
+        );
+      };
+
+      applyLocal(
+        nextLiked,
+        Math.max(0, prevTotal + delta),
+        Math.max(0, prevWeekly + delta),
+      );
+      setLikingIds((prev) => ({ ...prev, [artworkId]: true }));
+
+      try {
+        const res = await toggleArtworkLike(artworkId);
+        applyLocal(res.liked, res.likeCount, res.weeklyLikeCount);
+      } catch (err) {
+        applyLocal(prevLiked, prevTotal, prevWeekly);
+        setLikeError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível atualizar sua curtida agora.',
+        );
+      } finally {
+        setLikingIds((prev) => ({ ...prev, [artworkId]: false }));
+      }
+    },
+    [artworks, hasPublishedArtworks, isSignedIn, likingIds, openAuthModal],
+  );
 
   const handleToggleArtworkBookmark = useCallback(async () => {
     if (!hasPublishedArtworks || bookmarkBusy) return;
@@ -730,6 +839,38 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
 
               <button
                 type="button"
+                disabled={Boolean(likingIds[activeSlot.id])}
+                onClick={() => void handleToggleArtworkLike(activeSlot.id)}
+                aria-pressed={isActiveArtworkLiked}
+                aria-label={
+                  isActiveArtworkLiked
+                    ? `Remover curtida desta arte (${activeLikeCount})`
+                    : `Curtir esta arte (${activeLikeCount})`
+                }
+                className={`font-sketch sketch-boil-hover inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-2 py-0.5 text-[14px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  isActiveArtworkLiked
+                    ? 'text-[var(--page-accent)] opacity-100'
+                    : 'opacity-80 hover:text-[var(--page-ink)] hover:opacity-100'
+                }`}
+              >
+                <SketchHeartIcon
+                  liked={isActiveArtworkLiked}
+                  className="sketch-boil-target h-3.5 w-3.5"
+                />
+                <span>{isActiveArtworkLiked ? 'curtido' : 'curtir'}</span>
+                {activeLikeCount > 0 && (
+                  <span className="text-[11px] tabular-nums opacity-75">
+                    · {activeLikeCount}
+                  </span>
+                )}
+              </button>
+
+              <span aria-hidden="true" className="text-xs opacity-35">
+                ·
+              </span>
+
+              <button
+                type="button"
                 onClick={handleToggleComments}
                 aria-expanded={isCommentsOpen}
                 aria-controls="mural-comments-drawer"
@@ -1063,7 +1204,180 @@ export function ArtesPage({ onOpenAdmin }: ArtesPageProps) {
               </motion.div>
             )}
           </AnimatePresence>
+          {/* Erro discreto ao curtir */}
+          {likeError && (
+            <p role="alert" className="text-xs text-[var(--page-accent)]">
+              {likeError}
+            </p>
+          )}
         </div>
+      )}
+
+      {/* Seção de destaque: artes mais curtidas da semana */}
+      {hasPublishedArtworks && weeklyHighlightState.items.length > 0 && (
+        <section
+          aria-labelledby="weekly-highlights-heading"
+          className="mt-3 flex w-full max-w-[820px] flex-col items-center gap-5 pt-2 sm:mt-5"
+        >
+          <SketchDivider
+            orientation="horizontal"
+            variant="a"
+            dashed
+            className="w-full max-w-[740px] opacity-40"
+          />
+
+          <div className="flex w-full flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+            <div className="flex items-center gap-2">
+              <SketchHeartIcon
+                liked
+                className="h-4 w-4 shrink-0 text-[var(--page-accent)]"
+              />
+              <h2
+                id="weekly-highlights-heading"
+                className="font-sketch text-[22px] leading-tight text-balance text-[var(--page-ink)] sm:text-[24px]"
+              >
+                mais curtidas da semana
+              </h2>
+            </div>
+
+            <p className="text-xs text-[var(--page-ink-soft)]">
+              {weeklyHighlightState.mode === 'weekly'
+                ? 'últimos 7 dias · clique para abrir no mural'
+                : weeklyHighlightState.mode === 'allTime'
+                  ? 'sem curtidas nos últimos 7 dias · mais queridas do mural'
+                  : 'nenhuma curtida esta semana ainda · destaque do mural'}
+            </p>
+          </div>
+
+          <div
+            className={`grid w-full gap-4 sm:gap-5 ${
+              weeklyHighlightState.items.length === 1
+                ? 'max-w-[300px] grid-cols-1'
+                : weeklyHighlightState.items.length === 2
+                  ? 'max-w-[560px] grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1 sm:grid-cols-3'
+            }`}
+          >
+            {weeklyHighlightState.items.map(({ artwork, index }, rank) => {
+              const isCurrent = index === safeIndex;
+              const numLabel = String(index + 1).padStart(2, '0');
+              const displayTitle = artwork.title || `Arte #${numLabel}`;
+              const weeklyCount = artwork.weeklyLikeCount ?? 0;
+              const totalLikes = artwork.likeCount ?? 0;
+              const isLiked = isSignedIn && Boolean(artwork.likedByMe);
+              const commentsCount = commentCounts.artwork[artwork.id] ?? 0;
+              const rankLabel = `${rank + 1}º`;
+
+              const likesText =
+                weeklyHighlightState.mode === 'weekly'
+                  ? `${weeklyCount} ${weeklyCount === 1 ? 'curtida na semana' : 'curtidas na semana'}`
+                  : totalLikes > 0
+                    ? `${totalLikes} ${totalLikes === 1 ? 'curtida' : 'curtidas'}`
+                    : 'curtir';
+
+              return (
+                <article key={artwork.id} className="flex min-w-0 flex-col">
+                  <TactilePaperTilt maxTilt={1.8} className="h-full w-full">
+                    <SketchBox
+                      variant={artwork.variant}
+                      crosshatchShadow={false}
+                      bleedHover
+                      className={`h-full w-full bg-[var(--page-surface)]/85 transition-colors ${
+                        isCurrent ? 'ring-1 ring-[var(--page-accent)]/40' : ''
+                      }`}
+                      contentClassName="flex h-full flex-col gap-2.5 p-2.5 sm:p-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => goTo(index, true)}
+                        aria-label={`Abrir ${displayTitle} no mural`}
+                        className="group relative aspect-[4/3] w-full cursor-pointer overflow-hidden border border-[var(--page-ink)]/18 bg-[var(--page-surface-inner)]/60 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                      >
+                        <GalleryArtworkImage
+                          src={artwork.imageUrl}
+                          alt={artwork.alt || displayTitle}
+                          width={artwork.width}
+                          height={artwork.height}
+                          sizes="(max-width: 640px) 90vw, 260px"
+                          pictureClassName="absolute inset-0 block h-full w-full"
+                          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03] motion-reduce:transform-none"
+                        />
+                      </button>
+
+                      <div className="flex min-w-0 flex-1 flex-col justify-between gap-1.5 px-0.5">
+                        <button
+                          type="button"
+                          onClick={() => goTo(index, true)}
+                          className="group flex min-w-0 cursor-pointer items-baseline gap-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+                        >
+                          <span
+                            className={`font-sketch shrink-0 text-[13px] tabular-nums ${
+                              rank === 0 || isCurrent
+                                ? 'text-[var(--page-accent)]'
+                                : 'text-[var(--page-ink-soft)]'
+                            }`}
+                          >
+                            {rankLabel}
+                          </span>
+                          <span
+                            className={`font-sketch truncate text-[16px] leading-snug underline-offset-4 group-hover:underline ${
+                              isCurrent
+                                ? 'text-[var(--page-accent)]'
+                                : 'text-[var(--page-ink)] group-hover:text-[var(--page-accent)]'
+                            }`}
+                          >
+                            {displayTitle}
+                          </span>
+                        </button>
+
+                        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-[var(--page-ink-soft)]">
+                          <button
+                            type="button"
+                            disabled={Boolean(likingIds[artwork.id])}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void handleToggleArtworkLike(artwork.id);
+                            }}
+                            aria-pressed={isLiked}
+                            aria-label={
+                              isLiked
+                                ? `Remover curtida de ${displayTitle}`
+                                : `Curtir ${displayTitle}`
+                            }
+                            className={`inline-flex min-h-[30px] cursor-pointer items-center gap-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                              isLiked
+                                ? 'text-[var(--page-accent)]'
+                                : 'hover:text-[var(--page-ink)]'
+                            }`}
+                          >
+                            <SketchHeartIcon
+                              liked={isLiked}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            <span className="tabular-nums">{likesText}</span>
+                          </button>
+
+                          {commentsCount > 0 ? (
+                            <span className="tabular-nums opacity-75">
+                              {commentsCount}{' '}
+                              {commentsCount === 1
+                                ? 'comentário'
+                                : 'comentários'}
+                            </span>
+                          ) : isCurrent ? (
+                            <span className="text-[11px] text-[var(--page-accent)] opacity-85">
+                              no mural agora
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </SketchBox>
+                  </TactilePaperTilt>
+                </article>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Atalho discreto exibido apenas para o administrador autenticado */}
@@ -1153,6 +1467,42 @@ function SketchCommentIcon({ className }: { className?: string }) {
         strokeLinecap="round"
         strokeLinejoin="round"
       />
+    </svg>
+  );
+}
+
+function SketchHeartIcon({
+  liked,
+  className,
+}: {
+  liked: boolean;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        d="M 12.1 20.1 C 8.4 17.1, 4.1 13.7, 3.6 9.3 C 3.3 6.5, 5.4 4.5, 7.9 4.7 C 9.8 4.9, 11.2 6.2, 12.0 7.7 C 12.9 6.0, 14.5 4.6, 16.4 4.7 C 19.0 4.8, 20.8 6.9, 20.4 9.7 C 19.8 13.9, 15.6 17.3, 12.1 20.1 Z"
+        fill={liked ? 'currentColor' : 'none'}
+        fillOpacity={liked ? 0.24 : 0}
+        stroke="currentColor"
+        strokeWidth="1.95"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {liked && (
+        <path
+          d="M 7.8 10.7 C 9.3 12.4, 11.1 14.2, 12.2 16.0 M 16.0 9.6 C 14.7 11.2, 13.4 12.9, 12.1 14.7"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          opacity="0.85"
+        />
+      )}
     </svg>
   );
 }

@@ -92,6 +92,7 @@ export async function apiFetch<T>(
     path.startsWith('/api/bookmarks') ||
     path.startsWith('/api/notifications') ||
     path.startsWith('/api/diary-questions') ||
+    /^\/api\/artworks\/[^/]+\/like$/.test(path) ||
     (path === '/api/guestbook' && method === 'POST');
 
   if (memoryAdminToken && (!isVisitorEndpoint || requireAuth)) {
