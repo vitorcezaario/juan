@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -15,11 +15,14 @@ import {
   ChevronLeft,
   ChevronRight,
   HelpCircle,
+  LayoutGrid,
   Link2,
   MessageCircle,
   Minimize2,
+  Music2,
   PenLine,
   Pin,
+  Rows3,
   Search,
   Send,
   X,
@@ -27,13 +30,16 @@ import {
 import {
   FIELD_LIMITS,
   fetchBlogPostBySlugOrId,
+  getCachedArtistProfile,
   markDiaryVisited,
   submitDiaryQuestion,
+  subscribeArtistProfile,
   subscribeMyBookmarks,
   subscribePublishedBlogPosts,
   subscribePublishedDiaryQuestions,
   toggleBlogPostLike,
   toggleUserBookmark,
+  type ArtistProfileRecord,
   type BlogGalleryImage,
   type BlogPostRecord,
   type DiaryQuestionRecord,
@@ -46,18 +52,24 @@ import {
 import { useAdminAuth } from '../contexts/AdminAuthContext';
 import { useBodyScrollLock } from '../lib/useBodyScrollLock';
 import { SketchBox, SketchDivider } from '../components/SketchPrimitives';
-import { TactilePaperTilt } from '../components/TactilePaperTilt';
 import { ItemCommentsSection } from '../components/ItemCommentsSection';
 import { ArtistPreviewPlayer } from '../components/ArtistPreviewPlayer';
 import { VisitorAvatar } from '../components/VisitorAvatar';
+import {
+  DiaryFeedCarousel,
+  DiaryGridTile,
+} from '../components/DiaryPostMedia';
 
 export type DiarySection = 'notas' | 'caixinha';
+type DiaryViewMode = 'feed' | 'grid';
 
 interface DiarioPageProps {
   activeSlug?: string | null;
   initialSection?: DiarySection;
   onOpenAdmin?: () => void;
 }
+
+const FEED_PREVIEW_CHAR_LIMIT = 360;
 
 function formatDiaryDate(timestamp: number): string {
   if (!Number.isFinite(timestamp) || timestamp <= 0) return '';
@@ -100,10 +112,37 @@ function getPostImages(post: BlogPostRecord): BlogGalleryImage[] {
   return [];
 }
 
+function splitDiaryParagraphs(text: string): string[] {
+  return text
+    .split(/\n{2,}/)
+    .map((chunk) => chunk.trim())
+    .filter(Boolean);
+}
+
+function shouldTruncateInFeed(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length > FEED_PREVIEW_CHAR_LIMIT) return true;
+  return splitDiaryParagraphs(trimmed).length > 2;
+}
+
+function buildFeedPreviewText(text: string): string {
+  const blocks = splitDiaryParagraphs(text);
+  if (blocks.length === 0) return '';
+  let preview = blocks.slice(0, 2).join('\n\n');
+  if (preview.length > FEED_PREVIEW_CHAR_LIMIT) {
+    const sliced = preview.slice(0, FEED_PREVIEW_CHAR_LIMIT);
+    const lastSpace = sliced.lastIndexOf(' ');
+    preview = `${(lastSpace > 240 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+  } else if (blocks.length > 2) {
+    preview = `${preview}…`;
+  }
+  return preview;
+}
+
 /** Coração rabiscado à mão que preenche com tinta carmesim quando curtido */
 function SketchHeartStamp({
   liked,
-  className = 'h-[17px] w-[17px]',
+  className = 'h-[21px] w-[21px]',
 }: {
   liked: boolean;
   className?: string;
@@ -119,8 +158,8 @@ function SketchHeartStamp({
         d="M 12.1 20.1 C 8.4 17.1, 4.1 13.7, 3.6 9.3 C 3.3 6.5, 5.4 4.5, 7.9 4.7 C 9.8 4.9, 11.2 6.2, 12.0 7.7 C 12.9 6.0, 14.5 4.6, 16.4 4.7 C 19.0 4.8, 20.8 6.9, 20.4 9.7 C 19.8 13.9, 15.6 17.3, 12.1 20.1 Z"
         fill={liked ? 'var(--page-accent)' : 'none'}
         fillOpacity={liked ? 0.24 : 0}
-        stroke={liked ? 'var(--page-accent)' : 'var(--page-ink)'}
-        strokeWidth="2"
+        stroke={liked ? 'var(--page-accent)' : 'currentColor'}
+        strokeWidth="1.95"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -133,40 +172,6 @@ function SketchHeartStamp({
           opacity="0.85"
         />
       )}
-    </svg>
-  );
-}
-
-/** Caderninho aberto desenhado à mão para o cabeçalho do diário */
-function SketchDiaryHeaderIcon() {
-  return (
-    <svg
-      viewBox="0 0 28 24"
-      aria-hidden="true"
-      className="h-6 w-7 shrink-0 overflow-visible"
-      fill="none"
-    >
-      <path
-        d="M 3.2 5.4 C 7.2 4.3, 11.2 4.9, 13.8 6.6 L 13.9 19.4 C 11.1 17.8, 7.1 17.4, 3.4 18.6 Z"
-        stroke="var(--page-ink)"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M 24.8 5.2 C 20.7 4.2, 16.8 4.9, 13.9 6.6 L 13.9 19.4 C 16.8 17.8, 20.9 17.5, 24.6 18.7 Z"
-        stroke="var(--page-ink)"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M 6.0 9.6 L 11.2 9.9 M 6.1 13.1 L 10.7 13.3 M 16.9 9.8 L 21.8 9.5 M 16.9 13.2 L 21.2 13.0"
-        stroke="var(--page-accent)"
-        strokeWidth="1.35"
-        strokeLinecap="round"
-        opacity="0.8"
-      />
     </svg>
   );
 }
@@ -198,20 +203,23 @@ function ReadingProgressBar() {
 function DiaryBodyProse({
   text,
   readingMode = false,
+  compact = false,
 }: {
   text: string;
   readingMode?: boolean;
+  compact?: boolean;
 }) {
-  const blocks = useMemo(() => {
-    return text
-      .split(/\n{2,}/)
-      .map((chunk) => chunk.trim())
-      .filter(Boolean);
-  }, [text]);
+  const blocks = useMemo(() => splitDiaryParagraphs(text), [text]);
 
   return (
     <div
-      className={`flex flex-col ${readingMode ? 'max-w-[66ch] gap-5' : 'max-w-[68ch] gap-4'}`}
+      className={`flex flex-col ${
+        readingMode
+          ? 'max-w-[66ch] gap-5'
+          : compact
+            ? 'max-w-[64ch] gap-3'
+            : 'max-w-[68ch] gap-4'
+      }`}
     >
       {blocks.map((block, index) => {
         if (block.startsWith('> ')) {
@@ -222,10 +230,10 @@ function DiaryBodyProse({
           return (
             <blockquote
               key={index}
-              className={`my-1 bg-[var(--page-surface)]/80 px-4 py-3 italic whitespace-pre-line text-[var(--page-ink-soft)] ${
+              className={`my-0.5 border border-dashed border-[var(--page-ink)]/22 bg-[var(--page-surface-inner)]/55 px-4 py-2.5 italic whitespace-pre-line text-[var(--page-ink-soft)] ${
                 readingMode
                   ? 'text-[16px] leading-[1.82]'
-                  : 'text-[15px] leading-[1.72]'
+                  : 'text-[14.5px] leading-[1.7]'
               }`}
             >
               “{quoteText}”
@@ -235,140 +243,18 @@ function DiaryBodyProse({
         return (
           <p
             key={index}
-            className={`whitespace-pre-line break-words text-[var(--page-ink)]/94 ${
+            className={`whitespace-pre-line break-words text-[var(--page-ink)]/92 ${
               readingMode
                 ? 'text-[16.5px] leading-[1.86]'
-                : 'text-[15.5px] leading-[1.74]'
+                : compact
+                  ? 'text-[14.5px] leading-[1.7]'
+                  : 'text-[15.5px] leading-[1.76]'
             }`}
           >
             {block}
           </p>
         );
       })}
-    </div>
-  );
-}
-
-function DiaryThumbButton({
-  image,
-  alt,
-  active,
-  onSelect,
-}: {
-  image: BlogGalleryImage;
-  alt: string;
-  active: boolean;
-  onSelect: () => void;
-}) {
-  const { resolvedUrl } = useResolvedMediaUrl(image.url, { preferDirect: true });
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [image.url, resolvedUrl]);
-
-  if (!resolvedUrl || failed) return null;
-
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-label={alt}
-      aria-pressed={active}
-      className={`relative h-14 w-14 shrink-0 cursor-pointer overflow-hidden border bg-[var(--page-surface)] p-0.5 transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:h-16 sm:w-16 ${
-        active
-          ? 'border-[var(--page-accent)] shadow-[2px_2px_0_var(--page-hatch)]'
-          : 'border-[var(--page-ink)]/30 opacity-75 hover:border-[var(--page-ink)] hover:opacity-100'
-      }`}
-    >
-      <img
-        src={resolvedUrl}
-        alt={alt}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="h-full w-full object-cover"
-      />
-    </button>
-  );
-}
-
-function DiaryEntryGallery({
-  images,
-  postTitle,
-  variant,
-  onExpand,
-}: {
-  images: BlogGalleryImage[];
-  postTitle: string;
-  variant: BlogPostRecord['variant'];
-  onExpand: (index: number) => void;
-}) {
-  const [activeIndex, setActiveIndex] = useState(0);
-  const safeIndex = activeIndex < images.length ? activeIndex : 0;
-  const current = images[safeIndex];
-  const { resolvedUrl } = useResolvedMediaUrl(current?.url ?? '', {
-    preferDirect: true,
-  });
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [current?.url, resolvedUrl]);
-
-  if (!current || !resolvedUrl || failed) return null;
-
-  return (
-    <div className="flex w-full max-w-[580px] flex-col gap-2.5">
-      <TactilePaperTilt maxTilt={2.0} className="w-full">
-        <button
-          type="button"
-          onClick={() => onExpand(safeIndex)}
-          aria-label={`Ampliar imagem ${safeIndex + 1} de ${images.length} da entrada: ${postTitle}`}
-          className="group block w-full cursor-zoom-in text-left focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--page-ink)]"
-        >
-          <SketchBox
-            variant={variant}
-            className="overflow-hidden bg-[var(--page-surface)] p-2.5 sm:p-3"
-          >
-            <img
-              src={resolvedUrl}
-              alt={current.caption || postTitle}
-              loading="lazy"
-              referrerPolicy="no-referrer"
-              onError={() => setFailed(true)}
-              className="max-h-[460px] w-full object-contain transition-transform duration-200 group-hover:scale-[1.01]"
-            />
-          </SketchBox>
-        </button>
-      </TactilePaperTilt>
-
-      {(current.caption || images.length > 1) && (
-        <div className="flex flex-wrap items-baseline justify-between gap-2 px-0.5 text-xs text-[var(--page-ink-soft)]">
-          <span className="italic">
-            {current.caption || `recorte ${safeIndex + 1} de ${images.length}`}
-          </span>
-          {images.length > 1 && (
-            <span className="tabular-nums opacity-75">
-              {safeIndex + 1} / {images.length}
-            </span>
-          )}
-        </div>
-      )}
-
-      {images.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {images.map((img, idx) => (
-            <DiaryThumbButton
-              key={`${img.url}-${idx}`}
-              image={img}
-              alt={img.caption || `${postTitle} — imagem ${idx + 1}`}
-              active={idx === safeIndex}
-              onSelect={() => setActiveIndex(idx)}
-            />
-          ))}
-        </div>
-      )}
     </div>
   );
 }
@@ -401,23 +287,34 @@ export function DiarioPage({
   const { isSignedIn, openAuthModal, openProfileCard } = useVisitorAuth();
   const { isAdmin } = useAdminAuth();
 
+  const [artistProfile, setArtistProfile] = useState<ArtistProfileRecord>(
+    getCachedArtistProfile,
+  );
   const [section, setSection] = useState<DiarySection>(initialSection);
+  const [viewMode, setViewMode] = useState<DiaryViewMode>('feed');
   const [posts, setPosts] = useState<BlogPostRecord[]>([]);
   const [focusedPost, setFocusedPost] = useState<BlogPostRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Busca e filtro por tags no feed contínuo
+  // Busca e filtro por tags
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTag, setActiveTag] = useState<string | null>(null);
 
   // Modo leitura focado (na página da nota)
   const [readingMode, setReadingMode] = useState(false);
 
-  // Curtidas, salvos e comentários
+  // Estados por cartão no feed (texto expandido, comentários, toque duplo)
+  const [expandedBodyIds, setExpandedBodyIds] = useState<Record<string, boolean>>(
+    {},
+  );
   const [expandedComments, setExpandedComments] = useState<
     Record<string, boolean>
   >({});
+  const [heartBurstPostId, setHeartBurstPostId] = useState<string | null>(null);
+  const heartBurstTimerRef = useRef<number | null>(null);
+
+  // Curtidas, salvos e feedback
   const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
   const [bookmarkingIds, setBookmarkingIds] = useState<Record<string, boolean>>(
     {},
@@ -443,6 +340,21 @@ export function DiarioPage({
 
   useBodyScrollLock(Boolean(lightbox));
 
+  useEffect(() => {
+    return () => {
+      if (heartBurstTimerRef.current) {
+        window.clearTimeout(heartBurstTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Perfil do artista (avatar + nome exibidos no cabeçalho estilo Instagram)
+  useEffect(() => {
+    return subscribeArtistProfile((profile) => {
+      setArtistProfile(profile);
+    });
+  }, []);
+
   // Sincroniza aba inicial quando vem da URL (?aba=caixinha)
   useEffect(() => {
     setSection(initialSection);
@@ -460,7 +372,7 @@ export function DiarioPage({
     });
   }, []);
 
-  // Mantém a lista publicada sincronizada (usada no feed e para nota anterior/próxima)
+  // Mantém a lista publicada sincronizada (usada no feed, na grade e na navegação anterior/próxima)
   useEffect(() => {
     const unsub = subscribePublishedBlogPosts(
       (items) => {
@@ -561,6 +473,9 @@ export function DiarioPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [lightbox]);
 
+  const artistName = artistProfile.displayName.trim() || 'fr0ggyArt';
+  const artistAvatarUrl = artistProfile.avatarUrl || '';
+
   const handleSelectSection = (next: DiarySection) => {
     setSection(next);
     if (typeof window !== 'undefined' && !activeSlug) {
@@ -611,7 +526,10 @@ export function DiarioPage({
   // Entrada anterior e próxima no modo de página única
   const adjacentEntries = useMemo(() => {
     if (!focusedPost || posts.length < 2) {
-      return { newer: null as BlogPostRecord | null, older: null as BlogPostRecord | null };
+      return {
+        newer: null as BlogPostRecord | null,
+        older: null as BlogPostRecord | null,
+      };
     }
     const idx = posts.findIndex((item) => item.id === focusedPost.id);
     if (idx === -1) {
@@ -622,6 +540,16 @@ export function DiarioPage({
       older: idx < posts.length - 1 ? posts[idx + 1] : null,
     };
   }, [focusedPost, posts]);
+
+  const triggerHeartBurst = useCallback((postId: string) => {
+    setHeartBurstPostId(postId);
+    if (heartBurstTimerRef.current) {
+      window.clearTimeout(heartBurstTimerRef.current);
+    }
+    heartBurstTimerRef.current = window.setTimeout(() => {
+      setHeartBurstPostId((current) => (current === postId ? null : current));
+    }, 680);
+  }, []);
 
   const handleToggleLike = useCallback(
     async (post: BlogPostRecord) => {
@@ -669,6 +597,16 @@ export function DiarioPage({
       }
     },
     [isSignedIn, likingIds, openAuthModal],
+  );
+
+  const handleDoubleTapLike = useCallback(
+    (post: BlogPostRecord) => {
+      triggerHeartBurst(post.id);
+      if (!post.likedByMe) {
+        void handleToggleLike(post);
+      }
+    },
+    [handleToggleLike, triggerHeartBurst],
   );
 
   const handleToggleBookmark = useCallback(
@@ -764,11 +702,465 @@ export function DiarioPage({
     setActiveTag((current) => (current === normalized ? null : normalized));
   };
 
-  const renderEntry = (post: BlogPostRecord, isFocused: boolean) => {
+  /**
+   * Cartão de feed moderno estilo Instagram × blog pessoal:
+   * cabeçalho com avatar do artista, carrossel deslizável com toque duplo,
+   * barra de ações iconográfica, título + prévia musical + prosa expansível e conversa inline.
+   */
+  const renderFeedCard = (post: BlogPostRecord) => {
     const dateLabel = formatDiaryDate(post.createdAt);
     const readMinutes = estimateReadingMinutes(post.body);
-    const commentsOpen =
-      (isFocused && !readingMode) || Boolean(expandedComments[post.id]);
+    const images = getPostImages(post);
+    const commentsOpen = Boolean(expandedComments[post.id]);
+    const isBookmarked =
+      isSignedIn &&
+      (savedBlogIds.has(post.id) || Boolean(post.bookmarkedByMe));
+    const canTruncate = shouldTruncateInFeed(post.body);
+    const isBodyExpanded = !canTruncate || Boolean(expandedBodyIds[post.id]);
+    const visibleBody = isBodyExpanded
+      ? post.body
+      : buildFeedPreviewText(post.body);
+
+    return (
+      <article key={post.id} className="w-full pr-1 pb-1">
+        <SketchBox
+          variant={post.variant}
+          crosshatchShadow={false}
+          bleedHover
+          className="w-full bg-[var(--page-surface)]"
+          contentClassName="flex flex-col p-0"
+        >
+          {/* Cabeçalho do post estilo feed social */}
+          <header className="flex items-center justify-between gap-3 px-4 py-3 sm:px-5 sm:py-3.5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <VisitorAvatar
+                src={artistAvatarUrl}
+                name={artistName}
+                size="sm"
+                frame="circle"
+                accentRing
+              />
+              <div className="min-w-0 flex flex-col">
+                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-tight">
+                  <span className="font-sketch truncate text-[15px] text-[var(--page-ink)]">
+                    {artistName}
+                  </span>
+                  {post.pinned && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="text-xs text-[var(--page-ink-soft)] opacity-45"
+                      >
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] text-[var(--page-accent)]">
+                        <Pin className="h-3 w-3" aria-hidden="true" />
+                        <span>fixado</span>
+                      </span>
+                    </>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-1.5 text-[11.5px] text-[var(--page-ink-soft)]">
+                  {dateLabel && (
+                    <time
+                      dateTime={new Date(post.createdAt).toISOString()}
+                      className="tabular-nums"
+                    >
+                      {dateLabel}
+                    </time>
+                  )}
+                  <span aria-hidden="true" className="opacity-40">
+                    ·
+                  </span>
+                  <span className="tabular-nums">{readMinutes} min</span>
+                  {post.mood && (
+                    <>
+                      <span aria-hidden="true" className="opacity-40">
+                        ·
+                      </span>
+                      <span className="truncate">{post.mood}</span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setReadingMode(true);
+                dispatchAppNavigate(`/diario/${post.slug}`);
+              }}
+              aria-label={`Abrir modo leitura de ${post.title}`}
+              title="Abrir página completa em modo leitura"
+              className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 px-2 text-xs whitespace-nowrap text-[var(--page-ink-soft)] transition-colors hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
+            >
+              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">ler página</span>
+            </button>
+          </header>
+
+          {/* Carrossel visual de ponta a ponta (quando a nota tiver imagens) */}
+          {images.length > 0 && (
+            <DiaryFeedCarousel
+              images={images}
+              postTitle={post.title}
+              onExpand={(index) =>
+                setLightbox({ images, index, postTitle: post.title })
+              }
+              onDoubleTapLike={() => handleDoubleTapLike(post)}
+              showHeartBurst={heartBurstPostId === post.id}
+              compact
+            />
+          )}
+
+          {/* Se a nota for só texto, destaca o título e prosa com respiro editorial acima das ações */}
+          {images.length === 0 ? (
+            <div className="flex flex-col gap-3 border-t border-dashed border-[var(--page-ink)]/18 px-4 pt-4 pb-2 sm:px-5 sm:pt-5">
+              <h2 className="font-sketch text-[22px] leading-[1.24] text-balance text-[var(--page-ink)] sm:text-[25px]">
+                <a
+                  href={`/diario/${post.slug}`}
+                  onClick={(event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    dispatchAppNavigate(`/diario/${post.slug}`);
+                  }}
+                  className="underline-offset-4 transition-colors hover:text-[var(--page-accent)] hover:underline"
+                >
+                  {post.title}
+                </a>
+              </h2>
+
+              {post.previewTrack && (
+                <ArtistPreviewPlayer
+                  track={post.previewTrack}
+                  fallbackArtist={post.listeningTo}
+                />
+              )}
+
+              <DiaryBodyProse text={visibleBody} compact />
+
+              {canTruncate && (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedBodyIds((prev) => ({
+                        ...prev,
+                        [post.id]: !prev[post.id],
+                      }))
+                    }
+                    className="font-sketch cursor-pointer text-[14px] text-[var(--page-accent)] underline-offset-4 hover:underline"
+                  >
+                    {isBodyExpanded ? 'recolher texto' : 'continuar lendo'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => dispatchAppNavigate(`/diario/${post.slug}`)}
+                    className="cursor-pointer text-xs text-[var(--page-ink-soft)] underline-offset-4 hover:text-[var(--page-ink)] hover:underline"
+                  >
+                    abrir página inteira
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* Barra de ações estilo Instagram: curtir, comentar, copiar link à esquerda · salvar à direita */}
+          <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1 sm:px-4">
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                disabled={Boolean(likingIds[post.id])}
+                onClick={() => void handleToggleLike(post)}
+                aria-pressed={post.likedByMe}
+                aria-label={
+                  post.likedByMe
+                    ? `Remover curtida de ${post.title}`
+                    : `Curtir ${post.title}`
+                }
+                className={`inline-flex h-10 w-10 cursor-pointer items-center justify-center transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  post.likedByMe
+                    ? 'text-[var(--page-accent)]'
+                    : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
+                }`}
+              >
+                <SketchHeartStamp liked={post.likedByMe} />
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedComments((prev) => ({
+                    ...prev,
+                    [post.id]: !prev[post.id],
+                  }))
+                }
+                aria-expanded={commentsOpen}
+                aria-label={
+                  commentsOpen
+                    ? `Fechar comentários de ${post.title}`
+                    : `Ver comentários de ${post.title}`
+                }
+                className={`inline-flex h-10 w-10 cursor-pointer items-center justify-center transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  commentsOpen
+                    ? 'text-[var(--page-accent)]'
+                    : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
+                }`}
+              >
+                <MessageCircle className="h-[20px] w-[20px]" aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyPermalink(post)}
+                aria-label={`Copiar link de ${post.title}`}
+                title={copiedId === post.id ? 'Link copiado' : 'Copiar link da nota'}
+                className={`inline-flex h-10 cursor-pointer items-center gap-1.5 px-2 transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                  copiedId === post.id
+                    ? 'text-[var(--page-accent)]'
+                    : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
+                }`}
+              >
+                {copiedId === post.id ? (
+                  <>
+                    <Check className="h-[18px] w-[18px]" aria-hidden="true" />
+                    <span className="text-xs whitespace-nowrap">copiado</span>
+                  </>
+                ) : (
+                  <Link2 className="h-[19px] w-[19px]" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(bookmarkingIds[post.id])}
+              onClick={() => void handleToggleBookmark(post)}
+              aria-pressed={isBookmarked}
+              aria-label={
+                isBookmarked
+                  ? `Remover ${post.title} dos salvos`
+                  : `Salvar ${post.title} na sua ficha`
+              }
+              title={isBookmarked ? 'Salvo na sua ficha' : 'Salvar nota'}
+              className={`inline-flex h-10 w-10 cursor-pointer items-center justify-center transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                isBookmarked
+                  ? 'text-[var(--page-accent)]'
+                  : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
+              }`}
+            >
+              <Bookmark
+                className={`h-[20px] w-[20px] ${isBookmarked ? 'fill-current' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
+
+          {/* Contadores limpos + trilha sonora + legenda/corpo do blog (quando há imagem) */}
+          <div className="flex flex-col gap-2.5 px-4 pb-4 sm:px-5 sm:pb-5">
+            {(post.likeCount > 0 ||
+              post.commentCount > 0 ||
+              (post.listeningTo && !post.previewTrack)) && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--page-ink-soft)]">
+                {post.likeCount > 0 && (
+                  <span className="tabular-nums text-[var(--page-ink)]">
+                    {post.likeCount}{' '}
+                    {post.likeCount === 1 ? 'curtida' : 'curtidas'}
+                  </span>
+                )}
+                {post.likeCount > 0 && post.commentCount > 0 && (
+                  <span aria-hidden="true" className="opacity-40">
+                    ·
+                  </span>
+                )}
+                {post.commentCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedComments((prev) => ({
+                        ...prev,
+                        [post.id]: !prev[post.id],
+                      }))
+                    }
+                    className="cursor-pointer tabular-nums underline-offset-4 hover:text-[var(--page-accent)] hover:underline"
+                  >
+                    {post.commentCount}{' '}
+                    {post.commentCount === 1 ? 'comentário' : 'comentários'}
+                  </button>
+                )}
+                {post.listeningTo && !post.previewTrack && (
+                  <>
+                    {(post.likeCount > 0 || post.commentCount > 0) && (
+                      <span aria-hidden="true" className="opacity-40">
+                        ·
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <Music2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                      <span>ouvindo {post.listeningTo}</span>
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Para posts com imagem, título + player + texto vêm logo abaixo das ações (ritmo de legenda editorial) */}
+            {images.length > 0 && (
+              <>
+                <h2 className="font-sketch text-[20px] leading-[1.26] text-balance text-[var(--page-ink)] sm:text-[22px]">
+                  <a
+                    href={`/diario/${post.slug}`}
+                    onClick={(event) => {
+                      if (
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.shiftKey ||
+                        event.altKey ||
+                        event.button !== 0
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      dispatchAppNavigate(`/diario/${post.slug}`);
+                    }}
+                    className="underline-offset-4 transition-colors hover:text-[var(--page-accent)] hover:underline"
+                  >
+                    {post.title}
+                  </a>
+                </h2>
+
+                {post.previewTrack && (
+                  <ArtistPreviewPlayer
+                    track={post.previewTrack}
+                    fallbackArtist={post.listeningTo}
+                  />
+                )}
+
+                <DiaryBodyProse text={visibleBody} compact />
+
+                {canTruncate && (
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedBodyIds((prev) => ({
+                          ...prev,
+                          [post.id]: !prev[post.id],
+                        }))
+                      }
+                      className="font-sketch cursor-pointer text-[14px] text-[var(--page-accent)] underline-offset-4 hover:underline"
+                    >
+                      {isBodyExpanded ? 'recolher texto' : 'continuar lendo'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => dispatchAppNavigate(`/diario/${post.slug}`)}
+                      className="cursor-pointer text-xs text-[var(--page-ink-soft)] underline-offset-4 hover:text-[var(--page-ink)] hover:underline"
+                    >
+                      abrir página inteira
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+
+            {/* Hashtags inline clicáveis */}
+            {post.tags && post.tags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5">
+                {post.tags.map((tag) => {
+                  const normalized = tag.trim().toLowerCase();
+                  const selected = activeTag === normalized;
+                  return (
+                    <button
+                      key={normalized}
+                      type="button"
+                      onClick={() => handleClickTag(normalized, false)}
+                      className={`cursor-pointer text-xs underline-offset-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                        selected
+                          ? 'text-[var(--page-accent)] underline'
+                          : 'text-[var(--page-ink-soft)] hover:text-[var(--page-accent)] hover:underline'
+                      }`}
+                    >
+                      #{normalized}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Atalho discreto para abrir comentários inline */}
+            {!commentsOpen && (
+              <button
+                type="button"
+                onClick={() =>
+                  setExpandedComments((prev) => ({
+                    ...prev,
+                    [post.id]: true,
+                  }))
+                }
+                className="w-fit cursor-pointer pt-0.5 text-xs text-[var(--page-ink-soft)] underline-offset-4 transition-colors hover:text-[var(--page-ink)] hover:underline"
+              >
+                {post.commentCount > 0
+                  ? post.commentCount === 1
+                    ? 'ver 1 comentário'
+                    : `ver todos os ${post.commentCount} comentários`
+                  : 'deixar um comentário...'}
+              </button>
+            )}
+
+            {/* Conversa expandida direto no cartão (separada por linha tracejada, sem caixa dupla) */}
+            <AnimatePresence initial={false}>
+              {commentsOpen && (
+                <motion.div
+                  key={`comments-${post.id}`}
+                  initial={
+                    prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }
+                  }
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={
+                    prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }
+                  }
+                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex flex-col gap-3 pt-1"
+                >
+                  <SketchDivider
+                    orientation="horizontal"
+                    variant="b"
+                    dashed
+                    className="opacity-35"
+                  />
+                  <ItemCommentsSection
+                    targetType="blog"
+                    targetId={post.id}
+                    heading="comentários"
+                    emptyMessage="ninguém comentou ainda — puxe assunto por aqui."
+                    compact
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </SketchBox>
+      </article>
+    );
+  };
+
+  /**
+   * Visualização completa de uma única página do diário (/diario/:slug),
+   * combinando leitura confortável de blog + barra de progresso + modo leitura + carrossel.
+   */
+  const renderFocusedEntry = (post: BlogPostRecord) => {
+    const dateLabel = formatDiaryDate(post.createdAt);
+    const readMinutes = estimateReadingMinutes(post.body);
     const images = getPostImages(post);
     const isBookmarked =
       isSignedIn &&
@@ -777,102 +1169,88 @@ export function DiarioPage({
     return (
       <article
         key={post.id}
-        className={`flex w-full flex-col gap-4 py-2 sm:gap-5 ${
-          isFocused && readingMode ? 'mx-auto max-w-[66ch] py-4 sm:py-6' : ''
+        className={`mx-auto flex w-full flex-col gap-5 py-1 sm:gap-6 ${
+          readingMode ? 'max-w-[66ch] py-3 sm:py-5' : 'max-w-[700px]'
         }`}
       >
-        <header className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--page-ink-soft)]">
-            {post.pinned && (
-              <>
-                <span className="inline-flex items-center gap-1 font-medium text-[var(--page-accent)]">
-                  <Pin className="h-3 w-3" aria-hidden="true" />
-                  <span>fixado</span>
-                </span>
+        <header className="flex flex-col gap-3">
+          {/* Assinatura do autor + data + leitura */}
+          <div className="flex items-center gap-3">
+            <VisitorAvatar
+              src={artistAvatarUrl}
+              name={artistName}
+              size="sm"
+              frame="circle"
+              accentRing
+            />
+            <div className="flex flex-col">
+              <div className="flex flex-wrap items-center gap-x-2 text-sm text-[var(--page-ink)]">
+                <span className="font-sketch text-[15px]">{artistName}</span>
+                {post.pinned && (
+                  <>
+                    <span aria-hidden="true" className="text-xs opacity-40">
+                      ·
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs text-[var(--page-accent)]">
+                      <Pin className="h-3 w-3" aria-hidden="true" />
+                      <span>fixado</span>
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--page-ink-soft)]">
+                {dateLabel && (
+                  <time
+                    dateTime={new Date(post.createdAt).toISOString()}
+                    className="tabular-nums"
+                  >
+                    {dateLabel}
+                  </time>
+                )}
                 <span aria-hidden="true" className="opacity-40">
                   ·
                 </span>
-              </>
-            )}
-            {dateLabel && (
-              <time
-                dateTime={new Date(post.createdAt).toISOString()}
-                className="tabular-nums"
-              >
-                {dateLabel}
-              </time>
-            )}
-            <span aria-hidden="true" className="opacity-40">
-              ·
-            </span>
-            <span className="tabular-nums">~{readMinutes} min de leitura</span>
-            {post.mood && (
-              <>
-                <span aria-hidden="true" className="opacity-40">
-                  ·
-                </span>
-                <span>humor: {post.mood}</span>
-              </>
-            )}
-            {post.listeningTo && (
-              <>
-                <span aria-hidden="true" className="opacity-40">
-                  ·
-                </span>
-                <span>ouvindo: {post.listeningTo}</span>
-              </>
-            )}
+                <span className="tabular-nums">~{readMinutes} min de leitura</span>
+                {post.mood && (
+                  <>
+                    <span aria-hidden="true" className="opacity-40">
+                      ·
+                    </span>
+                    <span>humor: {post.mood}</span>
+                  </>
+                )}
+                {post.listeningTo && (
+                  <>
+                    <span aria-hidden="true" className="opacity-40">
+                      ·
+                    </span>
+                    <span>ouvindo: {post.listeningTo}</span>
+                  </>
+                )}
+              </div>
+            </div>
           </div>
 
-          {isFocused ? (
-            <h1
-              className={`font-sketch text-balance text-[var(--page-ink)] ${
-                readingMode
-                  ? 'text-[28px] leading-[1.18] sm:text-[36px]'
-                  : 'text-[26px] leading-[1.2] sm:text-[32px]'
-              }`}
-            >
-              {post.title}
-            </h1>
-          ) : (
-            <h2 className="font-sketch text-[23px] leading-[1.24] text-balance text-[var(--page-ink)] sm:text-[27px]">
-              <a
-                href={`/diario/${post.slug}`}
-                onClick={(event) => {
-                  if (
-                    event.metaKey ||
-                    event.ctrlKey ||
-                    event.shiftKey ||
-                    event.altKey ||
-                    event.button !== 0
-                  ) {
-                    return;
-                  }
-                  event.preventDefault();
-                  dispatchAppNavigate(`/diario/${post.slug}`);
-                }}
-                className="underline-offset-4 transition-colors hover:text-[var(--page-accent)] hover:underline"
-              >
-                {post.title}
-              </a>
-            </h2>
-          )}
+          <h1
+            className={`font-sketch text-balance text-[var(--page-ink)] ${
+              readingMode
+                ? 'text-[28px] leading-[1.18] sm:text-[36px]'
+                : 'text-[26px] leading-[1.2] sm:text-[32px]'
+            }`}
+          >
+            {post.title}
+          </h1>
 
           {post.tags && post.tags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {post.tags.map((tag) => {
                 const normalized = tag.trim().toLowerCase();
-                const selected = !isFocused && activeTag === normalized;
                 return (
                   <button
                     key={normalized}
                     type="button"
-                    onClick={() => handleClickTag(normalized, isFocused)}
-                    className={`cursor-pointer text-xs underline-offset-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
-                      selected
-                        ? 'text-[var(--page-accent)] underline'
-                        : 'text-[var(--page-ink-soft)] hover:text-[var(--page-accent)] hover:underline'
-                    }`}
+                    onClick={() => handleClickTag(normalized, true)}
+                    className="cursor-pointer text-xs text-[var(--page-ink-soft)] underline-offset-3 transition-colors hover:text-[var(--page-accent)] hover:underline"
                   >
                     #{normalized}
                   </button>
@@ -883,18 +1261,28 @@ export function DiarioPage({
         </header>
 
         {images.length > 0 && (
-          <DiaryEntryGallery
-            images={images}
-            postTitle={post.title}
-            variant={post.variant}
-            onExpand={(index) =>
-              setLightbox({ images, index, postTitle: post.title })
-            }
-          />
+          <div className="w-full pr-1 pb-1">
+            <SketchBox
+              variant={post.variant}
+              crosshatchShadow={false}
+              className="w-full overflow-hidden bg-[var(--page-surface)]"
+              contentClassName="p-0 pb-2"
+            >
+              <DiaryFeedCarousel
+                images={images}
+                postTitle={post.title}
+                onExpand={(index) =>
+                  setLightbox({ images, index, postTitle: post.title })
+                }
+                onDoubleTapLike={() => handleDoubleTapLike(post)}
+                showHeartBurst={heartBurstPostId === post.id}
+              />
+            </SketchBox>
+          </div>
         )}
 
         {post.previewTrack && (
-          <div className="w-full max-w-[540px]">
+          <div className="w-full max-w-[560px]">
             <ArtistPreviewPlayer
               track={post.previewTrack}
               fallbackArtist={post.listeningTo}
@@ -902,148 +1290,108 @@ export function DiarioPage({
           </div>
         )}
 
-        <DiaryBodyProse text={post.body} readingMode={isFocused && readingMode} />
+        <DiaryBodyProse text={post.body} readingMode={readingMode} />
 
-        {/* Rodapé tátil da entrada: curtir + salvar + comentários + abrir foco + link */}
-        <footer className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-1">
-          <button
-            type="button"
-            disabled={Boolean(likingIds[post.id])}
-            onClick={() => void handleToggleLike(post)}
-            aria-pressed={post.likedByMe}
-            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-2.5 py-1 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
-              post.likedByMe
-                ? 'sketch-stamp-btn-secondary border-[var(--page-accent)] text-[var(--page-accent)]'
-                : 'sketch-stamp-btn-secondary text-[var(--page-ink)]'
-            }`}
-          >
-            <SketchHeartStamp liked={post.likedByMe} />
-            <span className="font-sketch text-[14px] leading-none">
-              {post.likedByMe ? 'curtido' : 'curtir'}
-            </span>
-            {post.likeCount > 0 && (
-              <span className="text-xs tabular-nums opacity-80">
-                · {post.likeCount}
+        {/* Barra de ações limpa no rodapé da nota */}
+        <footer className="flex flex-wrap items-center justify-between gap-2 border-y border-dashed border-[var(--page-ink)]/22 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={Boolean(likingIds[post.id])}
+              onClick={() => void handleToggleLike(post)}
+              aria-pressed={post.likedByMe}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-2.5 py-1 text-sm whitespace-nowrap transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                post.likedByMe
+                  ? 'text-[var(--page-accent)]'
+                  : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
+              }`}
+            >
+              <SketchHeartStamp liked={post.likedByMe} className="h-[19px] w-[19px]" />
+              <span className="font-sketch text-[14px]">
+                {post.likedByMe ? 'curtido' : 'curtir'}
               </span>
-            )}
-          </button>
+              {post.likeCount > 0 && (
+                <span className="text-xs tabular-nums opacity-75">
+                  · {post.likeCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleCopyPermalink(post)}
+              className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-2.5 py-1 text-xs whitespace-nowrap transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                copiedId === post.id
+                  ? 'text-[var(--page-accent)]'
+                  : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+              }`}
+            >
+              {copiedId === post.id ? (
+                <>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  <span>link copiado</span>
+                </>
+              ) : (
+                <>
+                  <Link2 className="h-4 w-4" aria-hidden="true" />
+                  <span>copiar link</span>
+                </>
+              )}
+            </button>
+          </div>
 
           <button
             type="button"
             disabled={Boolean(bookmarkingIds[post.id])}
             onClick={() => void handleToggleBookmark(post)}
             aria-pressed={isBookmarked}
-            className={`sketch-stamp-btn-secondary inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-2.5 py-1 text-sm whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+            className={`inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-2.5 py-1 text-sm whitespace-nowrap transition-colors hover:bg-[var(--page-hover-tint)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
               isBookmarked
-                ? 'border-[var(--page-accent)] text-[var(--page-accent)]'
-                : 'text-[var(--page-ink)]'
+                ? 'text-[var(--page-accent)]'
+                : 'text-[var(--page-ink)] hover:text-[var(--page-accent)]'
             }`}
           >
             <Bookmark
-              className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`}
+              className={`h-4 w-4 ${isBookmarked ? 'fill-current' : ''}`}
               aria-hidden="true"
             />
-            <span className="font-sketch text-[14px] leading-none">
+            <span className="font-sketch text-[14px]">
               {isBookmarked ? 'salvo' : 'salvar'}
             </span>
           </button>
-
-          {!isFocused && (
-            <button
-              type="button"
-              onClick={() =>
-                setExpandedComments((prev) => ({
-                  ...prev,
-                  [post.id]: !prev[post.id],
-                }))
-              }
-              aria-expanded={commentsOpen}
-              className="sketch-stamp-btn-secondary inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3 py-1 whitespace-nowrap"
-            >
-              <MessageCircle
-                className="h-3.5 w-3.5 text-[var(--page-ink)]"
-                aria-hidden="true"
-              />
-              <span className="font-sketch text-[14px] leading-none">
-                {commentsOpen ? 'esconder conversa' : 'comentários'}
-              </span>
-              {post.commentCount > 0 && (
-                <span className="text-xs tabular-nums opacity-80">
-                  · {post.commentCount}
-                </span>
-              )}
-            </button>
-          )}
-
-          {!isFocused && (
-            <button
-              type="button"
-              onClick={() => {
-                setReadingMode(true);
-                dispatchAppNavigate(`/diario/${post.slug}`);
-              }}
-              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-1.5 text-xs whitespace-nowrap text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)]"
-            >
-              <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>ler focado</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void handleCopyPermalink(post)}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-1.5 text-xs whitespace-nowrap text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-ink)]"
-          >
-            {copiedId === post.id ? (
-              <>
-                <Check
-                  className="h-3.5 w-3.5 text-[var(--page-accent)]"
-                  aria-hidden="true"
-                />
-                <span className="text-[var(--page-accent)]">link copiado</span>
-              </>
-            ) : (
-              <>
-                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>copiar link</span>
-              </>
-            )}
-          </button>
         </footer>
 
-        <AnimatePresence initial={false}>
-          {commentsOpen && (
-            <motion.div
-              key={`comments-${post.id}`}
-              initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
-              transition={{ duration: 0.15, ease: [0.16, 1, 0.3, 1] }}
-              className="pt-2"
+        {!readingMode && (
+          <div className="pr-1 pb-1">
+            <SketchBox
+              variant="b"
+              crosshatchShadow={false}
+              className="bg-[var(--page-surface)]/85"
+              contentClassName="px-4 py-4 sm:px-5 sm:py-5"
             >
-              <SketchBox
-                variant="b"
-                className="bg-[var(--page-surface)]/85 px-4 py-4 sm:px-5 sm:py-5"
-              >
-                <ItemCommentsSection
-                  targetType="blog"
-                  targetId={post.id}
-                  heading="conversa sobre esta página"
-                  emptyMessage="ninguém comentou ainda — puxe assunto por aqui."
-                  compact={!isFocused}
-                />
-              </SketchBox>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              <ItemCommentsSection
+                targetType="blog"
+                targetId={post.id}
+                heading="conversa sobre esta página"
+                emptyMessage="ninguém comentou ainda — puxe assunto por aqui."
+                compact={false}
+              />
+            </SketchBox>
+          </div>
+        )}
 
-        {/* Navegação entre notas quando estiver lendo uma entrada específica */}
-        {isFocused && (adjacentEntries.newer || adjacentEntries.older) && (
+        {/* Navegação entre notas */}
+        {(adjacentEntries.newer || adjacentEntries.older) && (
           <nav
             aria-label="Outras páginas do diário"
-            className="mt-4 flex flex-col gap-3 pt-2"
+            className="mt-2 flex flex-col gap-3 pt-2"
           >
-            <SketchDivider orientation="horizontal" variant="a" dashed className="opacity-45" />
+            <SketchDivider
+              orientation="horizontal"
+              variant="a"
+              dashed
+              className="opacity-45"
+            />
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {adjacentEntries.newer ? (
                 <button
@@ -1094,128 +1442,214 @@ export function DiarioPage({
   return (
     <section
       aria-label="Diário do artista"
-      className={`mx-auto flex w-full flex-col gap-6 py-2 sm:py-4 ${
-        readingMode && activeSlug ? 'max-w-[700px]' : 'max-w-[740px]'
+      className={`mx-auto flex w-full flex-col gap-5 py-2 sm:gap-6 sm:py-4 ${
+        readingMode && activeSlug
+          ? 'max-w-[700px]'
+          : !activeSlug && section === 'notas' && viewMode === 'grid'
+            ? 'max-w-[820px]'
+            : 'max-w-[700px]'
       }`}
     >
       {showReadingProgress && <ReadingProgressBar />}
 
-      {/* Cabeçalho editorial do diário */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          {activeSlug ? (
-            <button
-              type="button"
-              onClick={() => {
-                setReadingMode(false);
-                dispatchAppNavigate('/diario');
-              }}
-              className="font-sketch inline-flex w-fit cursor-pointer items-center gap-1.5 text-[15px] text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-accent)]"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              <span>voltar ao diário</span>
-            </button>
-          ) : (
-            <>
-              <div className="flex items-center gap-2.5">
-                <SketchDiaryHeaderIcon />
-                <h1 className="font-sketch text-[26px] leading-none text-[var(--page-ink)] sm:text-[30px]">
-                  diário
-                </h1>
+      {/* Cabeçalho do Diário: perfil editorial estilo Instagram no feed / barra limpa na nota */}
+      {activeSlug ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setReadingMode(false);
+              dispatchAppNavigate('/diario');
+            }}
+            className="font-sketch inline-flex min-h-[40px] w-fit cursor-pointer items-center gap-1.5 text-[15px] text-[var(--page-ink-soft)] transition-colors hover:text-[var(--page-accent)]"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>voltar ao diário</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {focusedPost && (
+              <button
+                type="button"
+                onClick={() => setReadingMode((prev) => !prev)}
+                aria-pressed={readingMode}
+                className={`sketch-stamp-btn-secondary font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[13.5px] whitespace-nowrap ${
+                  readingMode
+                    ? 'border-[var(--page-accent)] text-[var(--page-accent)]'
+                    : ''
+                }`}
+              >
+                {readingMode ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>sair do modo leitura</span>
+                  </>
+                ) : (
+                  <>
+                    <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>modo leitura</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {isAdmin && onOpenAdmin && !readingMode && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="sketch-stamp-btn-secondary font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[14px] whitespace-nowrap"
+              >
+                <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>estúdio</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <header className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 sm:gap-4">
+              <VisitorAvatar
+                src={artistAvatarUrl}
+                name={artistName}
+                size="lg"
+                frame="circle"
+                accentRing
+              />
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <h1 className="font-sketch text-[26px] leading-none text-[var(--page-ink)] sm:text-[30px]">
+                    diário
+                  </h1>
+                  <span className="text-xs text-[var(--page-ink-soft)]">
+                    por {artistName}
+                  </span>
+                </div>
+                <p className="max-w-[44ch] text-xs leading-relaxed text-[var(--page-ink-soft)] sm:text-[13.5px]">
+                  Processo criativo, recortes do caderno, músicas no fone e conversas abertas.
+                </p>
+                <div className="flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-[var(--page-ink-soft)]">
+                  <span className="text-[var(--page-ink)]">
+                    {posts.length} {posts.length === 1 ? 'nota' : 'notas'}
+                  </span>
+                  <span aria-hidden="true" className="opacity-40">
+                    ·
+                  </span>
+                  <span>
+                    {questions.length}{' '}
+                    {questions.length === 1 ? 'resposta' : 'respostas'} na caixinha
+                  </span>
+                </div>
               </div>
-              <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-                Anotações de processo, rascunhos, músicas no fone e conversas direto do caderno.
-              </p>
-            </>
-          )}
-        </div>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {activeSlug && focusedPost && (
-            <button
-              type="button"
-              onClick={() => setReadingMode((prev) => !prev)}
-              aria-pressed={readingMode}
-              className={`sketch-stamp-btn-secondary font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3 py-1 text-[13.5px] whitespace-nowrap ${
-                readingMode
-                  ? 'border-[var(--page-accent)] text-[var(--page-accent)]'
-                  : ''
-              }`}
-            >
-              {readingMode ? (
-                <>
-                  <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>sair do modo leitura</span>
-                </>
-              ) : (
-                <>
-                  <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>modo leitura</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {isAdmin && onOpenAdmin && !(activeSlug && readingMode) && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="sketch-stamp-btn-secondary font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[14px] whitespace-nowrap"
-            >
-              <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>escrever no estúdio</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Alternador entre Notas do Diário e Caixinha de Perguntas */}
-      {!activeSlug && (
-        <div
-          role="tablist"
-          aria-label="Seções do diário"
-          className="flex flex-wrap items-center gap-2 border-b border-dashed border-[var(--page-ink)]/25 pb-3"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'notas'}
-            onClick={() => handleSelectSection('notas')}
-            className={`font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[14.5px] transition-colors ${
-              section === 'notas'
-                ? 'sketch-stamp-btn'
-                : 'sketch-stamp-btn-secondary text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>notas</span>
-            {posts.length > 0 && (
-              <span className="text-xs tabular-nums opacity-75">
-                · {posts.length}
-              </span>
+            {isAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="sketch-stamp-btn-secondary font-sketch inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[14px] whitespace-nowrap"
+              >
+                <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>nova nota</span>
+              </button>
             )}
-          </button>
+          </div>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={section === 'caixinha'}
-            onClick={() => handleSelectSection('caixinha')}
-            className={`font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-3.5 py-1 text-[14.5px] transition-colors ${
-              section === 'caixinha'
-                ? 'sketch-stamp-btn'
-                : 'sketch-stamp-btn-secondary text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
-            }`}
-          >
-            <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>caixinha de perguntas</span>
-            {questions.length > 0 && (
-              <span className="text-xs tabular-nums opacity-75">
-                · {questions.length}
-              </span>
+          {/* Barra de abas estilo perfil do Instagram + alternador Feed / Grade */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--page-ink)]/18">
+            <div
+              role="tablist"
+              aria-label="Seções do diário"
+              className="flex items-center gap-1 sm:gap-2"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={section === 'notas'}
+                onClick={() => handleSelectSection('notas')}
+                className={`font-sketch relative inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-2.5 text-[15px] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:px-3 ${
+                  section === 'notas'
+                    ? 'text-[var(--page-ink)]'
+                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>notas</span>
+                {section === 'notas' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-1 bottom-0 h-[2.5px] bg-[var(--page-accent)]"
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={section === 'caixinha'}
+                onClick={() => handleSelectSection('caixinha')}
+                className={`font-sketch relative inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 px-2.5 text-[15px] whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] sm:px-3 ${
+                  section === 'caixinha'
+                    ? 'text-[var(--page-ink)]'
+                    : 'text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]'
+                }`}
+              >
+                <HelpCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>caixinha</span>
+                {questions.length > 0 && (
+                  <span className="text-xs tabular-nums opacity-70">
+                    ({questions.length})
+                  </span>
+                )}
+                {section === 'caixinha' && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-1 bottom-0 h-[2.5px] bg-[var(--page-accent)]"
+                  />
+                )}
+              </button>
+            </div>
+
+            {section === 'notas' && posts.length > 0 && (
+              <div
+                role="group"
+                aria-label="Formato de visualização das notas"
+                className="flex items-center gap-0.5 py-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => setViewMode('feed')}
+                  aria-pressed={viewMode === 'feed'}
+                  aria-label="Visualizar em feed"
+                  title="Feed"
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                    viewMode === 'feed'
+                      ? 'bg-[var(--page-ink)] text-[var(--page-bg)]'
+                      : 'text-[var(--page-ink-soft)] hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]'
+                  }`}
+                >
+                  <Rows3 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>feed</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('grid')}
+                  aria-pressed={viewMode === 'grid'}
+                  aria-label="Visualizar em grade"
+                  title="Grade visual"
+                  className={`inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 px-2.5 text-xs whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)] ${
+                    viewMode === 'grid'
+                      ? 'bg-[var(--page-ink)] text-[var(--page-bg)]'
+                      : 'text-[var(--page-ink-soft)] hover:bg-[var(--page-hover-tint)] hover:text-[var(--page-ink)]'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>grade</span>
+                </button>
+              </div>
             )}
-          </button>
-        </div>
+          </div>
+        </header>
       )}
 
       {actionError && (
@@ -1229,8 +1663,8 @@ export function DiarioPage({
         loading ? (
           <div className="flex flex-col gap-5 py-4">
             <div className="h-6 w-2/3 animate-pulse bg-[var(--page-ink)]/10" />
+            <div className="h-64 w-full animate-pulse bg-[var(--page-ink)]/8" />
             <div className="h-4 w-full animate-pulse bg-[var(--page-ink)]/8" />
-            <div className="h-4 w-5/6 animate-pulse bg-[var(--page-ink)]/8" />
           </div>
         ) : error || !focusedPost ? (
           <div className="sketch-note-slip flex flex-col gap-2 px-5 py-4">
@@ -1246,24 +1680,26 @@ export function DiarioPage({
             </button>
           </div>
         ) : (
-          renderEntry(focusedPost, true)
+          renderFocusedEntry(focusedPost)
         )
       ) : section === 'caixinha' ? (
         /* ================================================================
          * Seção: Caixinha de Perguntas do Artista (Q&A)
          * ================================================================ */
         <div className="flex flex-col gap-6">
-          <SketchBox
-            variant="a"
-            className="bg-[var(--page-surface)]/90 px-4 py-4 sm:px-5 sm:py-5"
-          >
-            <div className="flex flex-col gap-3">
+          <div className="pr-1 pb-1">
+            <SketchBox
+              variant="a"
+              crosshatchShadow={false}
+              className="bg-[var(--page-surface)]"
+              contentClassName="flex flex-col gap-3.5 p-4 sm:p-5"
+            >
               <div className="flex flex-col gap-1">
                 <h2 className="font-sketch text-[20px] leading-tight text-[var(--page-ink)]">
                   mande uma pergunta pro caderno
                 </h2>
                 <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-                  Curioso sobre materiais, processo de desenho, música ou bastidores? Mande sua pergunta — quando o artista responder, ela aparece aqui e avisa no seu sininho.
+                  Curioso sobre materiais, processo de desenho, música ou bastidores? Quando o artista responder, a conversa aparece aqui e avisa no seu sininho.
                 </p>
               </div>
 
@@ -1282,7 +1718,7 @@ export function DiarioPage({
                     rows={3}
                     placeholder="Escreva sua pergunta para o artista..."
                     aria-label="Sua pergunta para o artista"
-                    className="w-full resize-y border border-[var(--page-ink)]/35 bg-[var(--page-bg)]/60 px-3 py-2.5 text-sm leading-relaxed text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/70 focus:border-[var(--page-ink)] focus:outline-none"
+                    className="sketch-field w-full resize-y px-3 py-2.5 text-sm leading-relaxed placeholder:text-[var(--page-ink-soft)]/70"
                   />
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1293,7 +1729,7 @@ export function DiarioPage({
                     <button
                       type="submit"
                       disabled={sendingQuestion || questionDraft.trim().length < 4}
-                      className="sketch-stamp-btn font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-4 py-1 text-[14px] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="sketch-stamp-btn font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-4 py-1 text-[14px] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Send className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>
@@ -1329,14 +1765,14 @@ export function DiarioPage({
                         'Entre ou crie uma conta rápida para mandar uma pergunta na caixinha do diário.',
                       )
                     }
-                    className="sketch-stamp-btn font-sketch inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 px-4 py-1 text-[14px]"
+                    className="sketch-stamp-btn font-sketch inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 px-4 py-1 text-[14px]"
                   >
                     <span>entrar para perguntar</span>
                   </button>
                 </div>
               )}
-            </div>
-          </SketchBox>
+            </SketchBox>
+          </div>
 
           {questionsLoading ? (
             <div className="flex flex-col gap-4 py-2">
@@ -1355,69 +1791,85 @@ export function DiarioPage({
           ) : (
             <div className="flex flex-col gap-4">
               {questions.map((item, idx) => (
-                <article
-                  key={item.id}
-                  className="sketch-note-slip flex flex-col gap-3 px-4 py-4 sm:px-5 sm:py-5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => openProfileCard(item.authorUsername)}
-                      className="group inline-flex cursor-pointer items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
-                    >
-                      <VisitorAvatar
-                        src={item.authorAvatarUrl}
-                        name={item.authorDisplayName}
-                        username={item.authorUsername}
-                        size="xs"
-                        frame="sketch"
-                      />
-                      <span className="text-xs text-[var(--page-ink-soft)] group-hover:text-[var(--page-accent)] group-hover:underline">
-                        @{item.authorUsername} perguntou
-                      </span>
-                    </button>
-                    {item.createdAt > 0 && (
-                      <time
-                        dateTime={new Date(item.createdAt).toISOString()}
-                        className="text-xs tabular-nums text-[var(--page-ink-soft)]"
+                <article key={item.id} className="pr-1 pb-1">
+                  <SketchBox
+                    variant={idx % 2 === 0 ? 'b' : 'c'}
+                    crosshatchShadow={false}
+                    className="bg-[var(--page-surface)]"
+                    contentClassName="flex flex-col gap-3.5 p-4 sm:p-5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openProfileCard(item.authorUsername)}
+                        className="group inline-flex cursor-pointer items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--page-ink)]"
                       >
-                        {formatDiaryDate(item.createdAt)}
-                      </time>
-                    )}
-                  </div>
-
-                  <p className="font-sketch text-[18px] leading-snug whitespace-pre-line text-[var(--page-ink)]">
-                    “{item.question}”
-                  </p>
-
-                  <SketchDivider
-                    orientation="horizontal"
-                    variant={idx % 2 === 0 ? 'a' : 'b'}
-                    dashed
-                    className="opacity-35"
-                  />
-
-                  <div className="flex flex-col gap-1.5">
-                    <div className="flex flex-wrap items-center gap-x-2 text-xs text-[var(--page-accent)]">
-                      <span>resposta do artista</span>
-                      {item.answeredAt > 0 && (
-                        <>
-                          <span aria-hidden="true" className="opacity-45">
-                            ·
-                          </span>
-                          <time
-                            dateTime={new Date(item.answeredAt).toISOString()}
-                            className="tabular-nums text-[var(--page-ink-soft)]"
-                          >
-                            {formatDiaryDate(item.answeredAt)}
-                          </time>
-                        </>
+                        <VisitorAvatar
+                          src={item.authorAvatarUrl}
+                          name={item.authorDisplayName}
+                          username={item.authorUsername}
+                          size="xs"
+                          frame="circle"
+                        />
+                        <span className="text-xs text-[var(--page-ink-soft)] group-hover:text-[var(--page-accent)] group-hover:underline">
+                          @{item.authorUsername} perguntou
+                        </span>
+                      </button>
+                      {item.createdAt > 0 && (
+                        <time
+                          dateTime={new Date(item.createdAt).toISOString()}
+                          className="text-xs tabular-nums text-[var(--page-ink-soft)]"
+                        >
+                          {formatDiaryDate(item.createdAt)}
+                        </time>
                       )}
                     </div>
-                    <p className="text-[15px] leading-[1.72] whitespace-pre-line text-[var(--page-ink)]/92">
-                      {item.answer}
+
+                    <p className="font-sketch text-[18px] leading-snug whitespace-pre-line text-[var(--page-ink)]">
+                      “{item.question}”
                     </p>
-                  </div>
+
+                    <SketchDivider
+                      orientation="horizontal"
+                      variant={idx % 2 === 0 ? 'a' : 'b'}
+                      dashed
+                      className="opacity-35"
+                    />
+
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center gap-2 text-xs">
+                        <VisitorAvatar
+                          src={artistAvatarUrl}
+                          name={artistName}
+                          size="xs"
+                          frame="circle"
+                          accentRing
+                        />
+                        <span className="font-sketch text-[13px] text-[var(--page-accent)]">
+                          {artistName} respondeu
+                        </span>
+                        {item.answeredAt > 0 && (
+                          <>
+                            <span
+                              aria-hidden="true"
+                              className="text-[var(--page-ink-soft)] opacity-45"
+                            >
+                              ·
+                            </span>
+                            <time
+                              dateTime={new Date(item.answeredAt).toISOString()}
+                              className="tabular-nums text-[var(--page-ink-soft)]"
+                            >
+                              {formatDiaryDate(item.answeredAt)}
+                            </time>
+                          </>
+                        )}
+                      </div>
+                      <p className="text-[15px] leading-[1.72] whitespace-pre-line text-[var(--page-ink)]/92">
+                        {item.answer}
+                      </p>
+                    </div>
+                  </SketchBox>
                 </article>
               ))}
             </div>
@@ -1425,9 +1877,8 @@ export function DiarioPage({
         </div>
       ) : loading ? (
         <div className="flex flex-col gap-5 py-4">
-          <div className="h-6 w-2/3 animate-pulse bg-[var(--page-ink)]/10" />
-          <div className="h-4 w-full animate-pulse bg-[var(--page-ink)]/8" />
-          <div className="h-4 w-5/6 animate-pulse bg-[var(--page-ink)]/8" />
+          <div className="h-64 w-full animate-pulse bg-[var(--page-ink)]/8" />
+          <div className="h-44 w-full animate-pulse bg-[var(--page-ink)]/8" />
         </div>
       ) : error ? (
         <div className="sketch-note-slip flex flex-col gap-2 px-5 py-4">
@@ -1439,13 +1890,13 @@ export function DiarioPage({
             as primeiras páginas do diário ainda estão secando...
           </p>
           <p className="text-sm leading-relaxed text-[var(--page-ink-soft)]">
-            Logo mais entram anotações de processo, rascunhos de caderno e textos do artista por aqui.
+            Logo mais entram anotações de processo, recortes do caderno e textos do artista por aqui.
           </p>
           {isAdmin && onOpenAdmin && (
             <button
               type="button"
               onClick={onOpenAdmin}
-              className="sketch-stamp-btn font-sketch mt-1 inline-flex min-h-[38px] cursor-pointer items-center gap-2 px-4 py-1 text-[14.5px]"
+              className="sketch-stamp-btn font-sketch mt-1 inline-flex min-h-[40px] cursor-pointer items-center gap-2 px-4 py-1 text-[14.5px]"
             >
               <PenLine className="h-3.5 w-3.5" aria-hidden="true" />
               <span>escrever primeira página</span>
@@ -1454,11 +1905,11 @@ export function DiarioPage({
         </div>
       ) : (
         /* ================================================================
-         * Seção: Feed contínuo de notas com busca e filtro por tags
+         * Seção: Notas (Feed estilo Instagram ou Grade Visual 3 colunas)
          * ================================================================ */
         <div className="flex flex-col gap-5">
-          {/* Barra de busca + tags */}
-          <div className="flex flex-col gap-3">
+          {/* Busca + filtro rápido por tags */}
+          <div className="flex flex-col gap-2.5">
             <div className="relative flex items-center">
               <Search
                 className="pointer-events-none absolute left-3 h-4 w-4 text-[var(--page-ink-soft)]"
@@ -1470,14 +1921,14 @@ export function DiarioPage({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="buscar notas por título, humor, música ou assunto..."
                 aria-label="Buscar entradas no diário"
-                className="min-h-[42px] w-full border border-[var(--page-ink)]/30 bg-[var(--page-surface)]/75 py-2 pr-9 pl-9 text-sm text-[var(--page-ink)] placeholder:text-[var(--page-ink-soft)]/70 focus:border-[var(--page-ink)] focus:outline-none"
+                className="sketch-field min-h-[42px] w-full py-2 pr-9 pl-9 text-sm placeholder:text-[var(--page-ink-soft)]/70"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => setSearchQuery('')}
                   aria-label="Limpar busca"
-                  className="absolute right-2 inline-flex h-7 w-7 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
+                  className="absolute right-2 inline-flex h-8 w-8 cursor-pointer items-center justify-center text-[var(--page-ink-soft)] hover:text-[var(--page-ink)]"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
@@ -1490,10 +1941,10 @@ export function DiarioPage({
                   type="button"
                   onClick={() => setActiveTag(null)}
                   aria-pressed={activeTag === null}
-                  className={`cursor-pointer border px-2.5 py-1 text-xs transition-colors ${
+                  className={`min-h-[32px] cursor-pointer border px-2.5 py-1 text-xs whitespace-nowrap transition-colors ${
                     activeTag === null
                       ? 'border-[var(--page-ink)] bg-[var(--page-ink)] text-[var(--page-bg)]'
-                      : 'border-[var(--page-ink)]/25 bg-[var(--page-surface)]/70 text-[var(--page-ink-soft)] hover:border-[var(--page-ink)] hover:text-[var(--page-ink)]'
+                      : 'border-[var(--page-ink)]/25 bg-[var(--page-surface)]/75 text-[var(--page-ink-soft)] hover:border-[var(--page-ink)] hover:text-[var(--page-ink)]'
                   }`}
                 >
                   todas
@@ -1508,10 +1959,10 @@ export function DiarioPage({
                         setActiveTag((current) => (current === tag ? null : tag))
                       }
                       aria-pressed={selected}
-                      className={`cursor-pointer border px-2.5 py-1 text-xs transition-colors ${
+                      className={`min-h-[32px] cursor-pointer border px-2.5 py-1 text-xs whitespace-nowrap transition-colors ${
                         selected
                           ? 'border-[var(--page-accent)] bg-[var(--page-accent)] text-[var(--page-bg)]'
-                          : 'border-[var(--page-ink)]/25 bg-[var(--page-surface)]/70 text-[var(--page-ink-soft)] hover:border-[var(--page-ink)] hover:text-[var(--page-ink)]'
+                          : 'border-[var(--page-ink)]/25 bg-[var(--page-surface)]/75 text-[var(--page-ink-soft)] hover:border-[var(--page-ink)] hover:text-[var(--page-ink)]'
                       }`}
                     >
                       #{tag}
@@ -1523,7 +1974,7 @@ export function DiarioPage({
 
             {(searchQuery.trim() || activeTag) && (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--page-ink-soft)]">
-                <span>
+                <span className="tabular-nums">
                   {filteredPosts.length}{' '}
                   {filteredPosts.length === 1
                     ? 'nota encontrada'
@@ -1560,21 +2011,21 @@ export function DiarioPage({
                 mostrar todas as notas
               </button>
             </div>
-          ) : (
-            <div className="flex flex-col">
-              {filteredPosts.map((post, idx) => (
-                <div key={post.id} className="flex flex-col">
-                  {idx > 0 && (
-                    <SketchDivider
-                      orientation="horizontal"
-                      variant={idx % 2 === 0 ? 'a' : 'b'}
-                      dashed
-                      className="my-5 opacity-45 sm:my-6"
-                    />
-                  )}
-                  {renderEntry(post, false)}
-                </div>
+          ) : viewMode === 'grid' ? (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
+              {filteredPosts.map((post) => (
+                <DiaryGridTile
+                  key={post.id}
+                  post={post}
+                  images={getPostImages(post)}
+                  dateLabel={formatDiaryDate(post.createdAt)}
+                  onOpen={(slug) => dispatchAppNavigate(`/diario/${slug}`)}
+                />
               ))}
+            </div>
+          ) : (
+            <div className="mx-auto flex w-full max-w-[640px] flex-col gap-6 sm:gap-7">
+              {filteredPosts.map((post) => renderFeedCard(post))}
             </div>
           )}
         </div>
